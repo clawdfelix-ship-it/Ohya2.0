@@ -150,7 +150,9 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       let pointsCfg = null;
       if (usePoints) {
         const pointsService = require('../lib/pointsService');
-        pointsCfg = await pointsService.loadConfig(pool);
+        // 重用已 checkout 嘅 client，唔好喺 transaction 內再向 pool 借連線
+        // （getPool max=1，會耗盡連線池直至 timeout → HTTP 500）
+        pointsCfg = await pointsService.loadConfig(client);
         if (!pointsCfg.enabled) {
           await client.query('ROLLBACK');
           return res.status(400).json({ error: '積分系統已關閉' });
@@ -510,7 +512,9 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       const adminId = req.session.userId;
       const base = '後台手動更新狀態';
       const pointsService = require('../lib/pointsService');
-      const pointsCfg = await pointsService.loadConfig(pool);
+      // 重用下面 BEGIN 用嘅 client：getPool 係 max=1，若此處再向 pool 借連線會
+      // 耗盡連線池直至 connectionTimeoutMillis → 更新狀態／物流單號一律 HTTP 500。
+      const pointsCfg = await pointsService.loadConfig(client);
       const svc = createOrderService(client);
       let derived;
       let pointsResult = null;
@@ -561,7 +565,8 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       }
       await client.query('COMMIT');
 
-      const result = await pool.query('SELECT * FROM orders WHERE id=$1', [orderId]);
+      // client 仍被佔用中，用同一條連線讀返最新訂單；pool max=1，改用 pool.query 會吊死。
+      const result = await client.query('SELECT * FROM orders WHERE id=$1', [orderId]);
       res.json({ success: true, status: derived, order: result.rows[0], points: pointsResult });
     } catch (err) {
       await client.query('ROLLBACK').catch(()=>{});
