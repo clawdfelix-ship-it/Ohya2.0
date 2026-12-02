@@ -139,6 +139,19 @@
       </div>
 
       <!-- 送貨資料 -->
+      <% const _sfPickup = ((order && order.contact_address) || '').match(/【順豐自取點\s*([^】]*)】\s*([^\n]*)/); %>
+      <% if (_sfPickup) { %>
+      <div class="mb-6 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-5 shadow-sm">
+        <div class="flex items-center gap-2 font-black text-emerald-300">
+          <span>🏪 順豐自取單</span>
+          <span class="rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs font-bold text-emerald-200">自取點</span>
+        </div>
+        <div class="mt-2 text-base font-bold text-emerald-100">
+          <%= _sfPickup[2] %><% if (_sfPickup[1]) { %> <span class="text-xs text-emerald-300/80">（<%= _sfPickup[1] %>）</span><% } %>
+        </div>
+        <p class="mt-1 text-xs text-emerald-200/80">收到「可取貨」通知後，請携同此頁或訂單號前往上述自取點取貨。</p>
+      </div>
+      <% } %>
       <div class="mb-6 rounded-2xl border border-ink-600 bg-ink-850 p-6 shadow-sm text-sm">
         <h2 class="text-lg font-black text-white mb-4">送貨資料</h2>
         <dl class="space-y-2 text-gray-300">

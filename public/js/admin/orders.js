@@ -606,9 +606,24 @@
       buildOrderTimeline(order),
     ]);
 
+    // 順豐自取單醒目標示（地址內含「【順豐自取點 ...】」標記）
+    const _sfAddr = order.contact_address || '';
+    const _sfPickup = _sfAddr.match(/【順豐自取點\s*([^】]*)】\s*([^\n]*)/);
+    const pickupBanner = _sfPickup
+      ? el('div', { class: 'rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm' }, [
+          el('div', { class: 'font-bold text-emerald-700', text: '🏪 順豐自取單' }),
+          el('div', {
+            class: 'font-semibold text-emerald-800',
+            text: _sfPickup[2] + (_sfPickup[1] ? '（' + _sfPickup[1] + '）' : ''),
+          }),
+          el('div', { class: 'mt-1 whitespace-pre-line text-gray-600', text: _sfAddr }),
+        ])
+      : null;
+
     els.detail.textContent = '';
     els.detail.appendChild(el('div', { class: 'space-y-2' }, [
       el('div', { class: 'font-bold', text: `訂單 #${order.id}` }),
+      pickupBanner,
       el('button', {
         class: 'admin-btn-secondary', type: 'button', text: '一鍵匯出 Excel',
         onclick: (event) => downloadOrderExcel(`/api/admin/orders/${encodeURIComponent(order.id)}/export.xlsx`, event.currentTarget),
