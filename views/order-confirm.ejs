@@ -36,6 +36,7 @@
         // orders 表金額單位為 HKD（DECIMAL），唔係 cents
         const money = (v) => 'HK$' + Number(v || 0).toFixed(0);
         const payLabel = order.payment_method_code === 'fps' ? 'FPS 轉數快'
+          : order.payment_method_code === 'payme' ? 'PayMe'
           : order.payment_method_code === 'bank_transfer' ? '銀行轉帳'
           : (order.payment_method_code || '—');
       %>
@@ -64,7 +65,25 @@
       <div class="mb-6 rounded-2xl border border-ink-600 bg-ink-850 p-6 shadow-sm">
         <h2 class="text-lg font-black text-white mb-4 jpn-bracket inline-block">付款方法：<%= payLabel %></h2>
 
-        <% if (order.payment_method_code === 'fps') { %>
+        <% if (order.payment_method_code === 'payme') { %>
+          <div id="payme-panel" class="space-y-3" data-order-id="<%= order.id %>">
+            <div id="payme-loading" class="text-sm text-gray-400">載入緊 PayMe 付款資料…</div>
+            <div id="payme-body" class="hidden space-y-3">
+              <div class="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                <img id="payme-qr" alt="PayMe 付款 QR Code" class="h-48 w-48 rounded-xl bg-white p-2" />
+                <div class="flex-1 space-y-3 text-sm text-gray-300">
+                  <p>用手機 <strong class="text-white">PayMe app</strong> 掃描左邊 QR Code，或撳下面按鈕直接開啟 PayMe 付款。</p>
+                  <a id="payme-app-link" href="#" class="inline-block rounded-full bg-wine px-5 py-2.5 text-sm font-bold text-white hover:bg-wine-light">用手機 PayMe 開啟</a>
+                  <p id="payme-expiry" class="text-xs text-gray-500"></p>
+                </div>
+              </div>
+              <div id="payme-status" class="rounded-xl border border-gold/40 bg-wine/15 px-4 py-3 text-sm font-semibold text-gold-light">等待付款…</div>
+              <div>
+                <button type="button" id="payme-regenerate" class="rounded-full border border-gold/40 px-4 py-2 text-sm font-bold text-gold-light hover:bg-wine/20">重新產生 QR</button>
+              </div>
+            </div>
+          </div>
+        <% } else if (order.payment_method_code === 'fps') { %>
           <div class="space-y-2 text-sm text-gray-300">
             <% if (paymentInfo.fps.fpsId) { %><p>轉數快 FPS ID：<span class="font-black text-base"><%= paymentInfo.fps.fpsId %></span></p><% } %>
             <% if (paymentInfo.fps.fpsPhone) { %><p>轉數快電話：<span class="font-black text-base"><%= paymentInfo.fps.fpsPhone %></span></p><% } %>
@@ -86,7 +105,8 @@
         <% } %>
       </div>
 
-      <!-- 入數證明上傳 -->
+      <!-- 入數證明上傳（PayMe 自動確認，唔需要上傳） -->
+      <% if (order.payment_method_code !== 'payme') { %>
       <div class="mb-6 rounded-2xl border border-ink-600 bg-ink-850 p-6 shadow-card" id="proof-section">
         <h2 class="mz-display text-lg font-black text-white mb-2">上傳入數證明</h2>
         <p class="text-sm text-gray-400 mb-4">過數後，喺度上傳入數截圖／轉賬記錄，我哋核實後會更新訂單狀態。</p>
@@ -102,6 +122,7 @@
           <button type="submit" id="proof-submit" class="rounded-full bg-wine px-6 py-3 text-sm font-bold text-white shadow-glow transition hover:bg-wine-light disabled:opacity-50">提交入數證明</button>
         </form>
       </div>
+      <% } %>
 
       <!-- 商品 -->
       <div class="mb-6 rounded-2xl border border-ink-600 bg-ink-850 p-6 shadow-sm">
@@ -288,6 +309,106 @@
       });
 
       refresh();
+    })();
+  </script>
+
+  <script>
+    // PayMe 付款面板：載入 QR / deep link、輪詢付款狀態、重新產生 QR
+    (function(){
+      const panel = document.getElementById('payme-panel');
+      if (!panel) return;
+      const orderId = panel.dataset.orderId;
+      const loading = document.getElementById('payme-loading');
+      const body = document.getElementById('payme-body');
+      const qr = document.getElementById('payme-qr');
+      const appLink = document.getElementById('payme-app-link');
+      const expiry = document.getElementById('payme-expiry');
+      const status = document.getElementById('payme-status');
+      const regen = document.getElementById('payme-regenerate');
+      let paid = false;
+      let timer = null;
+
+      function csrfHeaders(){
+        const h = {};
+        const tok = document.querySelector('meta[name=csrf-token]');
+        if (tok && tok.content) h['csrf-token'] = tok.content;
+        return h;
+      }
+
+      function showPaid(){
+        paid = true;
+        if (timer) { clearInterval(timer); timer = null; }
+        loading.classList.add('hidden');
+        body.classList.remove('hidden');
+        qr.classList.add('hidden');
+        appLink.classList.add('hidden');
+        expiry.textContent = '';
+        if (regen) regen.classList.add('hidden');
+        status.className = 'rounded-xl border border-green-500/40 bg-green-500/10 px-4 py-3 text-sm font-semibold text-green-300';
+        status.textContent = '✓ 已收到 PayMe 付款，多謝！訂單將安排出貨。';
+      }
+
+      function render(data){
+        loading.classList.add('hidden');
+        body.classList.remove('hidden');
+        if (data.payment_status === 'paid') { showPaid(); return; }
+        const p = data.payme || {};
+        if (!p.webLink) {
+          qr.classList.add('hidden');
+          appLink.classList.add('hidden');
+          expiry.textContent = '';
+          if (regen) regen.classList.toggle('hidden', !data.configured);
+          status.className = 'rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-300';
+          status.textContent = data.configured
+            ? '未建立付款 QR，請撳「重新產生 QR」。'
+            : 'PayMe 付款功能尚未開通，請稍後再試或改用其他付款方式。';
+          return;
+        }
+        qr.classList.remove('hidden');
+        qr.src = '/api/orders/' + orderId + '/payme/qr.png?v=' + Date.now();
+        if (p.appLink) { appLink.classList.remove('hidden'); appLink.href = p.appLink; }
+        else appLink.classList.add('hidden');
+        if (p.expiresAt) {
+          const d = new Date(p.expiresAt);
+          expiry.textContent = '有效至 ' + d.toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' });
+        } else {
+          expiry.textContent = '';
+        }
+        if (regen) regen.classList.remove('hidden');
+        status.className = 'rounded-xl border border-gold/40 bg-wine/15 px-4 py-3 text-sm font-semibold text-gold-light';
+        status.textContent = '等待付款…（此頁會自動更新）';
+      }
+
+      function refresh(){
+        fetch('/api/orders/' + orderId + '/payme', { credentials: 'same-origin' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => { if (d) render(d); })
+          .catch(() => {});
+      }
+
+      if (regen) {
+        regen.addEventListener('click', function(){
+          regen.disabled = true;
+          const old = regen.textContent;
+          regen.textContent = '產生緊…';
+          fetch('/api/orders/' + orderId + '/payme/request', {
+            method: 'POST', headers: csrfHeaders(), credentials: 'same-origin',
+          })
+            .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+            .then((res) => {
+              if (!res.ok) throw new Error((res.d && res.d.error) || '產生失敗');
+              refresh();
+            })
+            .catch((err) => {
+              status.className = 'rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-300';
+              status.textContent = err.message;
+            })
+            .finally(() => { regen.disabled = false; regen.textContent = old; });
+        });
+      }
+
+      refresh();
+      timer = setInterval(() => { if (!paid) refresh(); }, 5000);
     })();
   </script>
 

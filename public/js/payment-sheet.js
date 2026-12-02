@@ -33,6 +33,18 @@
         '<div class="rounded-xl bg-ink-800 p-3 text-xs text-gray-400">FPS 24 小時運作，過數通常即時到賬。</div>' +
         '</div>',
     },
+    {
+      value: 'payme',
+      icon: '💜',
+      name: 'PayMe',
+      desc: '落單後掃 QR 用 PayMe 付款，自動確認',
+      detail:
+        '<div class="space-y-3 text-sm leading-relaxed text-gray-300">' +
+        '<p>落單後於訂單確認頁顯示<strong class="text-white">PayMe 付款 QR Code</strong>，用手機 PayMe app 掃碼即可付款。</p>' +
+        '<p>付款完成會<strong class="text-gold">自動確認</strong>，唔需要上傳入數證明。</p>' +
+        '<div class="rounded-xl bg-ink-800 p-3 text-xs text-gray-400">QR Code 有有效時間，過期可以喺訂單頁重新產生。</div>' +
+        '</div>',
+    },
   ];
 
   function currentValue() {

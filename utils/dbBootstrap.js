@@ -465,6 +465,17 @@ const CORE_BOOTSTRAP_STEPS = [
     `,
   },
   {
+    name: 'orders payme columns',
+    sql: `
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS payme_payment_request_id VARCHAR(100);
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS payme_web_link TEXT;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS payme_app_link TEXT;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS payme_request_expires_at TIMESTAMP WITH TIME ZONE;
+      CREATE INDEX IF NOT EXISTS idx_orders_payme_payment_request_id
+        ON orders(payme_payment_request_id) WHERE payme_payment_request_id IS NOT NULL;
+    `,
+  },
+  {
     name: 'order items',
     sql: `
       CREATE TABLE IF NOT EXISTS order_items (

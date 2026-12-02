@@ -17,6 +17,13 @@ function money(n) {
   return `HK$${Number(n || 0).toFixed(2)}`;
 }
 
+function paymentLabel(order) {
+  const code = order && order.payment_method_code;
+  if (code === 'fps') return 'FPS 轉數快';
+  if (code === 'payme') return 'PayMe';
+  return (order && order.payment_method_label) || '銀行轉帳';
+}
+
 /**
  * 由訂單地址解析順豐自取點資料（結帳頁會將自取點寫成
  *   【順豐自取點 CODE】NAME\nADDRESS）。
@@ -93,7 +100,7 @@ function buildOrderConfirmation(order, items) {
     renderItemsText(items),
     '',
     `訂單總額：${money(order.total_amount)}`,
-    `付款方式：${order.payment_method_code === 'fps' ? 'FPS 轉數快' : (order.payment_method_label || '銀行轉帳')}`,
+    `付款方式：${paymentLabel(order)}`,
     pickup ? `取貨方式：順豐自取點\n取貨點：${pickup.name}${pickup.code ? `（${pickup.code}）` : ''}\n取貨地址：${pickup.address}` : '取貨方式：順豐到付（上門派送）',
     '',
     order.note ? `訂單備註：${order.note}\n` : '',
@@ -117,7 +124,7 @@ function buildOrderConfirmation(order, items) {
     </table>
     <table style="width:100%;font-size:14px;margin-bottom:8px;">
       <tr><td style="padding:4px 0;color:#666;">訂單總額</td><td style="padding:4px 0;text-align:right;font-weight:600;">${money(order.total_amount)}</td></tr>
-      <tr><td style="padding:4px 0;color:#666;">付款方式</td><td style="padding:4px 0;text-align:right;">${order.payment_method_code === 'fps' ? 'FPS 轉數快' : esc(order.payment_method_label || '銀行轉帳')}</td></tr>
+      <tr><td style="padding:4px 0;color:#666;">付款方式</td><td style="padding:4px 0;text-align:right;">${esc(paymentLabel(order))}</td></tr>
     </table>
     ${pickup ? `
     <div style="margin:16px 0;padding:14px 16px;border:1px solid #9ae6b4;background:#f0fff4;border-radius:12px;">

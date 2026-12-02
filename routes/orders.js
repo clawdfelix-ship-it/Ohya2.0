@@ -105,11 +105,11 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         return res.status(400).json({ error: '聯絡資訊不全' });
       }
 
-      // 暫時只開放銀行轉帳 / FPS
-      const ALLOWED_PAYMENT = { bank_transfer: '銀行轉帳', fps: 'FPS 轉數快' };
+      // 開放銀行轉帳 / FPS / PayMe
+      const ALLOWED_PAYMENT = { bank_transfer: '銀行轉帳', fps: 'FPS 轉數快', payme: 'PayMe' };
       const paymentCode = ALLOWED_PAYMENT[payment_method] ? payment_method : null;
       if (!paymentCode) {
-        return res.status(400).json({ error: '請選擇付款方式（銀行轉帳或 FPS 轉數快）' });
+        return res.status(400).json({ error: '請選擇付款方式（銀行轉帳 / FPS 轉數快 / PayMe）' });
       }
 
       await client.query('BEGIN');
@@ -295,6 +295,21 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         const { flushOutbox } = require('../utils/outboxWorker');
         await flushOutbox(pool, { limit: 5, maxRuntimeMs: 4000 });
       } catch (_) { /* cron 會補發 */ }
+
+      // 落單即為 PayMe 單建立付款請求（best-effort；失敗可喺訂單頁重新產生）。
+      if (paymentCode === 'payme') {
+        try {
+          const paymeClient = require('../utils/paymeClient');
+          const paymeService = require('../utils/paymeService');
+          if (paymeClient.isConfigured()) {
+            await paymeService.createOrRefreshPaymentRequest(pool, {
+              id: orderId, order_number: orderNumber, total_amount: totalMoney,
+            }, { baseUrl: paymeService.getBaseUrl() });
+          }
+        } catch (paymeErr) {
+          console.error('[orders] PayMe create payment request failed:', paymeErr.message);
+        }
+      }
 
       res.json({ success: true, orderId, orderNumber, paymentMethod: paymentCode });
     } catch (err) {

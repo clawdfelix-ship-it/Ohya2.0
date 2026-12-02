@@ -444,6 +444,7 @@ try {
   require('./routes/marketing')(app, pool);
   require('./routes/shipping')(app, pool);
   require('./routes/logistics')(app, pool);
+  require('./routes/payme')(app, pool);
   require('./routes/refunds')(app, pool);
   require('./routes/reconciliation')(app, pool);
   require('./routes/reports')(app, pool);
