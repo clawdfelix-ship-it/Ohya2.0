@@ -23,6 +23,8 @@
     modal: $('#pp-modal'),
     modalClose: $('#pp-modal-close'),
     modalTitle: $('#pp-modal-title'),
+    syncSf: $('#pp-sync-sf'),
+    syncStatus: $('#pp-sync-status'),
   };
 
   function openModal(isNew) {
@@ -208,9 +210,49 @@
     closeModal();
   }
 
+  function setSyncStatus(msg) {
+    if (els.syncStatus) els.syncStatus.textContent = msg || '';
+  }
+
+  async function syncSfNetwork() {
+    if (!window.confirm('即將同步順豐全港網點，需時約 1–2 分鐘，期間請勿關閉頁面。確定開始？')) return;
+    const btn = els.syncSf;
+    if (btn) btn.disabled = true;
+    try {
+      setError('');
+      setSyncStatus('正在取得關鍵字清單…');
+      const data = await adminApiRequest('/api/admin/pickup-points/sf-keywords');
+      const list = Array.isArray(data.keywords) ? data.keywords : [];
+      let inserted = 0;
+      let updated = 0;
+      for (let i = 0; i < list.length; i++) {
+        const kw = list[i];
+        try {
+          const r = await adminApiRequest('/api/admin/pickup-points/sync/sf', { method: 'POST', json: { keyword: kw } });
+          inserted += Number(r.inserted || 0);
+          updated += Number(r.updated || 0);
+        } catch (e) {
+          // 單一關鍵字失敗唔中斷整個同步
+          console.warn('sync sf keyword failed:', kw, e);
+        }
+        setSyncStatus(`進度 ${i + 1}/${list.length}：新增 ${inserted}、更新 ${updated}（最新：${kw}）`);
+      }
+      setSyncStatus(`完成！共新增 ${inserted}、更新 ${updated} 個順豐網點。`);
+      state.page = 1;
+      await loadDistrictList();
+      await loadPickupPoints();
+    } catch (e) {
+      setError(e && e.message ? e.message : String(e));
+      setSyncStatus('同步中止。');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   if (els.reset) els.reset.addEventListener('click', () => clearForm());
   if (els.save) els.save.addEventListener('click', () => savePoint().catch((e) => setError(e.message)));
   if (els.create) els.create.addEventListener('click', () => { clearForm(); openModal(true); });
+  if (els.syncSf) els.syncSf.addEventListener('click', () => syncSfNetwork());
   if (els.modalClose) els.modalClose.addEventListener('click', closeModal);
   if (els.modal) els.modal.addEventListener('mousedown', (e) => {
     if (e.target === els.modal) closeModal();

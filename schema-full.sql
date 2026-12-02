@@ -492,9 +492,16 @@ CREATE TABLE IF NOT EXISTS pickup_points (
   provider VARCHAR(50) NOT NULL,
   latitude DECIMAL(10,6),
   longitude DECIMAL(10,6),
+  code VARCHAR(50),
+  service_type VARCHAR(30),
+  telephone VARCHAR(50),
+  service_time VARCHAR(50),
   is_active BOOLEAN DEFAULT true NOT NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_pickup_points_provider_code
+  ON pickup_points (provider, code) WHERE code IS NOT NULL;
 
 -- ===========================================
 -- 5. Payment & Financial

@@ -135,6 +135,24 @@
         請先登入，登入後會自動將暫存購物車轉入會員購物車並可正式下單。
       </p>
       <div id="checkout-fields" class="hidden space-y-3 mb-4">
+        <div id="checkout-shipping-mode" class="grid grid-cols-2 gap-2">
+          <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-ink-600 bg-ink-800 px-3 py-2.5 text-sm">
+            <input type="radio" name="shipping_mode" value="home" checked class="accent-gold">
+            <span>上門派送</span>
+          </label>
+          <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-ink-600 bg-ink-800 px-3 py-2.5 text-sm">
+            <input type="radio" name="shipping_mode" value="pickup" class="accent-gold">
+            <span>順豐自取點</span>
+          </label>
+        </div>
+        <div id="checkout-pickup" class="hidden space-y-2">
+          <select id="pickup-district" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 px-4 py-3 focus:border-gold focus:outline-none">
+            <option value="">全部地區</option>
+          </select>
+          <input id="pickup-search" type="text" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 placeholder-gray-500 px-4 py-3 focus:border-gold focus:outline-none" placeholder="搜尋網點名稱或地址（如：銅鑼灣）">
+          <select id="pickup-point" size="6" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 px-2 py-1 focus:border-gold focus:outline-none"></select>
+          <p id="pickup-hint" class="text-xs text-gray-500">揀選一個順豐自取點，地址會自動填入下方。</p>
+        </div>
         <input id="checkout-name" type="text" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 placeholder-gray-500 px-4 py-3 focus:border-gold focus:outline-none" placeholder="收件人姓名">
         <input id="checkout-phone" type="text" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 placeholder-gray-500 px-4 py-3 focus:border-gold focus:outline-none" placeholder="聯絡電話">
         <textarea id="checkout-address" rows="3" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 placeholder-gray-500 px-4 py-3 focus:border-gold focus:outline-none" placeholder="送貨地址"></textarea>
@@ -260,6 +278,104 @@
         input.value = String(maxUsable);
         calcPointsDiscount();
       });
+    }
+
+    // ===================== 順豐自取點 =====================
+    let sfPickupPoints = [];
+    let sfPickupLoaded = false;
+    let selectedPickup = null;
+
+    function getShippingMode() {
+      const r = document.querySelector('input[name="shipping_mode"]:checked');
+      return r ? r.value : 'home';
+    }
+
+    async function loadSfPickupPoints() {
+      if (sfPickupLoaded) return;
+      const data = await requestJson('/api/pickup-points?provider=sf');
+      sfPickupPoints = Array.isArray(data.pickup_points) ? data.pickup_points : [];
+      sfPickupLoaded = true;
+    }
+
+    function renderPickupDistrictOptions() {
+      const sel = document.getElementById('pickup-district');
+      if (!sel) return;
+      const cur = sel.value;
+      const districts = [...new Set(sfPickupPoints.map(p => p.district).filter(Boolean))].sort();
+      sel.textContent = '';
+      sel.appendChild(new Option('全部地區', ''));
+      for (const d of districts) sel.appendChild(new Option(d, d));
+      sel.value = districts.includes(cur) ? cur : '';
+    }
+
+    function renderPickupPoints() {
+      const list = document.getElementById('pickup-point');
+      const hint = document.getElementById('pickup-hint');
+      if (!list) return;
+      const districtEl = document.getElementById('pickup-district');
+      const searchEl = document.getElementById('pickup-search');
+      const district = districtEl ? districtEl.value : '';
+      const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+
+      let rows = sfPickupPoints;
+      if (district) rows = rows.filter(p => p.district === district);
+      if (q) rows = rows.filter(p => `${p.name || ''} ${p.address || ''}`.toLowerCase().includes(q));
+
+      list.textContent = '';
+      if (rows.length === 0) {
+        if (hint) hint.textContent = sfPickupPoints.length === 0
+          ? '暫時未有順豐自取點資料，可先揀上門派送或聯絡我們。'
+          : '冇符合嘅自取點，請調整地區或搜尋字眼。';
+        return;
+      }
+      if (hint) hint.textContent = `共 ${rows.length} 個自取點，揀一個會自動填入下方地址。`;
+      for (const p of rows.slice(0, 300)) {
+        list.appendChild(new Option(`${p.name || ''} — ${p.address || ''}`, String(p.id)));
+      }
+    }
+
+    function applyPickupSelection() {
+      const list = document.getElementById('pickup-point');
+      const addr = document.getElementById('checkout-address');
+      const hint = document.getElementById('pickup-hint');
+      if (!list) return;
+      const id = Number(list.value);
+      const p = sfPickupPoints.find(x => Number(x.id) === id);
+      if (!p) { selectedPickup = null; return; }
+      selectedPickup = p;
+      if (addr) addr.value = `【順豐自取點 ${p.code || ''}】${p.name || ''}\n${p.address || ''}`;
+      if (hint) hint.textContent = `已揀：${p.name || ''}`;
+    }
+
+    function setShippingMode(mode) {
+      const box = document.getElementById('checkout-pickup');
+      if (!box) return;
+      const isPickup = mode === 'pickup';
+      box.classList.toggle('hidden', !isPickup);
+      if (isPickup) {
+        loadSfPickupPoints()
+          .then(() => { renderPickupDistrictOptions(); renderPickupPoints(); })
+          .catch(e => showCartMessage(e.message));
+      } else {
+        selectedPickup = null;
+        const addr = document.getElementById('checkout-address');
+        if (addr && addr.value.startsWith('【順豐自取點')) addr.value = '';
+      }
+    }
+
+    function bindPickupUI() {
+      const modeBox = document.getElementById('checkout-shipping-mode');
+      if (!modeBox) return;
+      modeBox.addEventListener('change', (e) => {
+        if (e.target && e.target.name === 'shipping_mode') setShippingMode(e.target.value);
+      });
+      const district = document.getElementById('pickup-district');
+      const search = document.getElementById('pickup-search');
+      const list = document.getElementById('pickup-point');
+      if (district) district.addEventListener('change', renderPickupPoints);
+      if (search) search.addEventListener('input', renderPickupPoints);
+      if (list) list.addEventListener('change', applyPickupSelection);
+      setShippingMode(getShippingMode());
     }
 
     function readGuestCart() {
@@ -572,6 +688,10 @@
       const paymentRadio = document.querySelector('input[name="payment_method"]:checked');
       const selectedPayment = paymentRadio ? paymentRadio.value : '';
 
+      if (getShippingMode() === 'pickup' && !selectedPickup) {
+        showCartMessage('請揀選一個順豐自取點。');
+        return;
+      }
       if (!contact_name || !contact_phone || !contact_address) {
         showCartMessage('請先填寫收件人姓名、電話同送貨地址。');
         return;
@@ -625,6 +745,7 @@
     document.addEventListener('DOMContentLoaded', async function() {
       checkAgeVerification();
       bindPointsUI();
+      bindPickupUI();
       try {
         await loadCart();
       } catch (error) {

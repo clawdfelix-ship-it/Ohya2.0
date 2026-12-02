@@ -314,6 +314,87 @@ module.exports = function(app, pool) {
   });
 
   // ===========================================
+  // Admin: 同步順豐香港網點
+  // ===========================================
+
+  // 冪等補上順豐同步所需嘅欄位（唔改 schema 都可以照跑）
+  async function ensureSfColumns(client) {
+    await client.query(`
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS code VARCHAR(50);
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS service_type VARCHAR(30);
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS telephone VARCHAR(50);
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS service_time VARCHAR(50);
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_pickup_points_provider_code
+        ON pickup_points (provider, code) WHERE code IS NOT NULL;
+    `);
+  }
+
+  // 回傳掃描用嘅香港地區關鍵字清單（前端逐個關鍵字叫 sync）
+  app.get('/api/admin/pickup-points/sf-keywords', requireAdmin, async (req, res) => {
+    try {
+      const { HK_KEYWORDS } = require('../utils/sfNetwork');
+      res.json({ keywords: HK_KEYWORDS });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: '服務器錯誤' });
+    }
+  });
+
+  // 同步「一個關鍵字」嘅順豐網點（前端逐個關鍵字叫，避免 serverless 逾時）
+  app.post('/api/admin/pickup-points/sync/sf', requirePermission('*'), async (req, res) => {
+    const client = await pool.connect();
+    try {
+      const keyword = String((req.body && req.body.keyword) || '').trim();
+      if (!keyword) {
+        return res.status(400).json({ error: '缺少 keyword' });
+      }
+
+      await ensureSfColumns(client);
+
+      const { fetchPointsForKeyword, deriveDistrict } = require('../utils/sfNetwork');
+      const points = await fetchPointsForKeyword(keyword);
+
+      await client.query('BEGIN');
+      let inserted = 0;
+      let updated = 0;
+      for (const p of points) {
+        const district = deriveDistrict(p.name, p.address, keyword);
+        const existing = await client.query(
+          'SELECT id FROM pickup_points WHERE provider = $1 AND code = $2',
+          ['sf', p.code]
+        );
+        if (existing.rows.length) {
+          await client.query(`
+            UPDATE pickup_points SET
+              name = $1, address = $2, district = $3, latitude = $4, longitude = $5,
+              service_type = $6, telephone = $7, service_time = $8, is_active = true
+            WHERE id = $9
+          `, [p.name, p.address, district, p.latitude, p.longitude,
+              p.serviceType, p.telephone || null, p.serviceTime || null, existing.rows[0].id]);
+          updated++;
+        } else {
+          await client.query(`
+            INSERT INTO pickup_points
+              (name, address, district, provider, latitude, longitude, code, service_type, telephone, service_time)
+            VALUES ($1, $2, $3, 'sf', $4, $5, $6, $7, $8, $9)
+          `, [p.name, p.address, district, p.latitude, p.longitude,
+              p.code, p.serviceType, p.telephone || null, p.serviceTime || null]);
+          inserted++;
+        }
+      }
+      await client.query('COMMIT');
+
+      res.json({ success: true, keyword, fetched: points.length, inserted, updated });
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      console.error('[pickup-points] sf sync failed:', err);
+      res.status(500).json({ error: '同步失敗：' + (err.message || '未知錯誤') });
+    } finally {
+      client.release();
+    }
+  });
+
+  // ===========================================
   // Pre-filled Hong Kong district list for frontend
   // ===========================================
 

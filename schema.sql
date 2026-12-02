@@ -464,12 +464,19 @@ CREATE TABLE IF NOT EXISTS pickup_points (
   name VARCHAR(100) NOT NULL,
   address TEXT NOT NULL,
   district VARCHAR(50) NOT NULL,
-  provider VARCHAR(50) NOT NULL, -- lokocker/711/circlek/alfamart/store
+  provider VARCHAR(50) NOT NULL, -- lokocker/711/circlek/alfamart/store/sf
   latitude DECIMAL(10,6),
   longitude DECIMAL(10,6),
+  code VARCHAR(50),            -- 順豐 serviceCode（去重鍵之一；非順豐網點可留空）
+  service_type VARCHAR(30),    -- 順豐營業點 / 便利店 / 智能櫃
+  telephone VARCHAR(50),
+  service_time VARCHAR(50),
   is_active BOOLEAN DEFAULT true NOT NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_pickup_points_provider_code
+  ON pickup_points (provider, code) WHERE code IS NOT NULL;
 
 -- ===========================================
 -- 4. Payment
