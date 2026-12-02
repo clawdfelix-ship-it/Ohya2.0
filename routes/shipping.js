@@ -8,6 +8,7 @@ module.exports = function(app, pool) {
   const requireAdmin = require('./middleware/auth').requireAdmin;
   const requirePermission = require('./middleware/auth').requirePermission;
   const { computeShippingFee } = require('../utils/shippingAvailability');
+  const { deriveRegion, HK_REGIONS, HK_DISTRICTS_BY_REGION } = require('../utils/sfNetwork');
 
   // ===========================================
   // Shipping Zones & Methods (public)
@@ -94,7 +95,7 @@ module.exports = function(app, pool) {
         SELECT * FROM pickup_points WHERE ${where} ORDER BY district, name
       `, params);
 
-      res.json({ pickup_points: result.rows });
+      res.json({ pickup_points: result.rows.map((r) => ({ ...r, region: deriveRegion(r.district) })) });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: '服務器錯誤' });
@@ -108,7 +109,7 @@ module.exports = function(app, pool) {
       const result = await pool.query(`
         SELECT * FROM pickup_points WHERE district = $1 AND is_active = true ORDER BY name
       `, [district]);
-      res.json({ pickup_points: result.rows });
+      res.json({ pickup_points: result.rows.map((r) => ({ ...r, region: deriveRegion(r.district) })) });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: '服務器錯誤' });
@@ -197,6 +198,7 @@ module.exports = function(app, pool) {
       const offset = (page - 1) * pageSize;
       const district = req.query.district;
       const provider = req.query.provider;
+      const region = req.query.region;
 
       let where = '1=1';
       let params = [];
@@ -208,6 +210,10 @@ module.exports = function(app, pool) {
         where += ` AND provider = $${params.length + 1}`;
         params.push(provider);
       }
+      if (region && HK_DISTRICTS_BY_REGION[region]) {
+        where += ` AND district = ANY($${params.length + 1})`;
+        params.push(HK_DISTRICTS_BY_REGION[region]);
+      }
 
       const countResult = await pool.query(`SELECT COUNT(*) FROM pickup_points WHERE ${where} AND is_active = true`, params);
       const total = parseInt(countResult.rows[0].count);
@@ -218,7 +224,7 @@ module.exports = function(app, pool) {
       `, [...params, pageSize, offset]);
 
       res.json({
-        pickup_points: result.rows,
+        pickup_points: result.rows.map((r) => ({ ...r, region: deriveRegion(r.district) })),
         pagination: { page, page_size: pageSize, total }
       });
     } catch (err) {

@@ -146,6 +146,12 @@
           </label>
         </div>
         <div id="checkout-pickup" class="hidden space-y-2">
+          <select id="pickup-region" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 px-4 py-3 focus:border-gold focus:outline-none">
+            <option value="">全部區域（香港／九龍／新界）</option>
+            <option value="香港">香港</option>
+            <option value="九龍">九龍</option>
+            <option value="新界">新界</option>
+          </select>
           <select id="pickup-district" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 px-4 py-3 focus:border-gold focus:outline-none">
             <option value="">全部地區</option>
           </select>
@@ -299,9 +305,12 @@
 
     function renderPickupDistrictOptions() {
       const sel = document.getElementById('pickup-district');
+      const regionEl = document.getElementById('pickup-region');
       if (!sel) return;
       const cur = sel.value;
-      const districts = [...new Set(sfPickupPoints.map(p => p.district).filter(Boolean))].sort();
+      const region = regionEl ? regionEl.value : '';
+      const pool = region ? sfPickupPoints.filter(p => p.region === region) : sfPickupPoints;
+      const districts = [...new Set(pool.map(p => p.district).filter(Boolean))].sort();
       sel.textContent = '';
       sel.appendChild(new Option('全部地區', ''));
       for (const d of districts) sel.appendChild(new Option(d, d));
@@ -313,11 +322,14 @@
       const hint = document.getElementById('pickup-hint');
       if (!list) return;
       const districtEl = document.getElementById('pickup-district');
+      const regionEl = document.getElementById('pickup-region');
       const searchEl = document.getElementById('pickup-search');
       const district = districtEl ? districtEl.value : '';
+      const region = regionEl ? regionEl.value : '';
       const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
 
       let rows = sfPickupPoints;
+      if (region) rows = rows.filter(p => p.region === region);
       if (district) rows = rows.filter(p => p.district === district);
       if (q) rows = rows.filter(p => `${p.name || ''} ${p.address || ''}`.toLowerCase().includes(q));
 
@@ -370,8 +382,10 @@
         if (e.target && e.target.name === 'shipping_mode') setShippingMode(e.target.value);
       });
       const district = document.getElementById('pickup-district');
+      const region = document.getElementById('pickup-region');
       const search = document.getElementById('pickup-search');
       const list = document.getElementById('pickup-point');
+      if (region) region.addEventListener('change', () => { renderPickupDistrictOptions(); renderPickupPoints(); });
       if (district) district.addEventListener('change', renderPickupPoints);
       if (search) search.addEventListener('input', renderPickupPoints);
       if (list) list.addEventListener('change', applyPickupSelection);

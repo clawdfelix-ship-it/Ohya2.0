@@ -33,14 +33,59 @@ const HK_KEYWORDS = [
   '九龍城', '土瓜灣', '紅磡', '何文田',
   '黃大仙', '鑽石山', '慈雲山', '新蒲崗',
   '九龍灣', '牛頭角', '觀塘', '藍田', '油塘',
-  '將軍澳', '調景嶺', '坑口', '寶琳',
   // 新界東
   '沙田', '大圍', '馬鞍山', '火炭', '大埔', '粉嶺', '上水', '西貢', '沙頭角', '落馬洲',
+  '將軍澳', '調景嶺', '坑口', '寶琳',
   // 新界西
   '荃灣', '葵涌', '葵芳', '青衣', '深井', '屯門', '元朗', '天水圍', '錦田', '洪水橋', '大欖',
   // 離島
   '東涌', '愉景灣', '長洲', '坪洲', '南丫島', '梅窩', '大澳',
 ];
+
+// ===========================================
+// 香港三大區域：先分區域（香港／九龍／新界），再分地區
+// 每個區域列出所屬地區（中英對照，覆蓋順豐中文關鍵字同後台英文地區清單）
+// ===========================================
+const HK_REGIONS = ['香港', '九龍', '新界'];
+
+const HK_DISTRICTS_BY_REGION = {
+  香港: [
+    '中環', '上環', '西環', '堅尼地城', '西營盤', '半山', '金鐘',
+    '灣仔', '銅鑼灣', '跑馬地', '大坑', '北角', '炮台山',
+    '鰂魚涌', '太古', '西灣河', '筲箕灣', '柴灣', '小西灣',
+    '香港仔', '鴨脷洲', '薄扶林', '數碼港', '赤柱', '淺水灣', '山頂',
+    'Central', 'Admiralty', 'Mid-Levels', 'Sheung Wan', 'Wan Chai',
+    'Causeway Bay', 'North Point', 'Quarry Bay', 'Tai Koo', 'Shau Kei Wan',
+    'Chai Wan', 'Pok Fu Lam', 'Aberdeen', 'Stanley', 'Repulse Bay',
+  ],
+  九龍: [
+    '尖沙咀', '佐敦', '油麻地', '旺角', '太子', '大角咀',
+    '深水埗', '長沙灣', '荔枝角', '美孚', '石硤尾',
+    '九龍城', '土瓜灣', '紅磡', '何文田',
+    '黃大仙', '鑽石山', '慈雲山', '新蒲崗',
+    '九龍灣', '牛頭角', '觀塘', '藍田', '油塘',
+    'Tsim Sha Tsui', 'Jordan', 'Yau Ma Tei', 'Mong Kok', 'Prince Edward',
+    'Sham Shui Po', 'Cheung Sha Wan', 'Kowloon City', 'Hung Hom',
+    'To Kwa Wan', 'Wong Tai Sin', 'Diamond Hill', 'Kwun Tong',
+    'Kowloon Bay', 'Lam Tin', 'Yau Tong',
+  ],
+  新界: [
+    '沙田', '大圍', '馬鞍山', '火炭', '大埔', '粉嶺', '上水', '西貢', '沙頭角', '落馬洲',
+    '將軍澳', '調景嶺', '坑口', '寶琳',
+    '荃灣', '葵涌', '葵芳', '青衣', '深井', '屯門', '元朗', '天水圍', '錦田', '洪水橋', '大欖',
+    '東涌', '愉景灣', '長洲', '坪洲', '南丫島', '梅窩', '大澳',
+    'Sha Tin', 'Ma On Shan', 'Tai Wai', 'Fo Tan', 'Tai Po',
+    'Fanling', 'Sheung Shui', 'Sai Kung', 'Tseung Kwan O', 'Tiu Keng Leng',
+    'Tsuen Wan', 'Kwai Chung', 'Tsing Yi', 'Tuen Mun', 'Yuen Long',
+    'Hung Shui Kiu', 'Tin Shui Wai', 'Kam Tin',
+    'Tung Chung', 'Discovery Bay', 'Lantau', 'Cheung Chau', 'Lamma Island', 'Peng Chau',
+  ],
+};
+
+const REGION_OF_DISTRICT = {};
+for (const region of HK_REGIONS) {
+  for (const d of HK_DISTRICTS_BY_REGION[region]) REGION_OF_DISTRICT[d] = region;
+}
 
 function buildSign(nonceStr, requestBody) {
   const raw = `appId=${SF_APP_ID}&nonceStr=${nonceStr}&requestBody=${requestBody}&key=${SF_APP_KEY}`;
@@ -116,6 +161,22 @@ function deriveDistrict(name, address, fallback) {
   return best || fallback || '其他';
 }
 
+/**
+ * 由地區名推斷所屬區域（香港／九龍／新界）。
+ * 支援中英地區名；搵唔到回空字串。
+ */
+function deriveRegion(district) {
+  const name = String(district || '').trim();
+  if (!name) return '';
+  if (REGION_OF_DISTRICT[name]) return REGION_OF_DISTRICT[name];
+  // 後備：用最長子字串配對（例如「旺角西」）
+  let best = '';
+  for (const d of Object.keys(REGION_OF_DISTRICT)) {
+    if (d.length > best.length && name.includes(d)) best = d;
+  }
+  return best ? REGION_OF_DISTRICT[best] : '';
+}
+
 /** 掃一個關鍵字（跑齊 1/2/6 三種類型），回傳去重後嘅網點陣列。 */
 async function fetchPointsForKeyword(keyword) {
   const seen = new Set();
@@ -143,9 +204,12 @@ module.exports = {
   SF_DEPT_TYPES,
   SF_DEPT_TYPE_NAMES,
   HK_KEYWORDS,
+  HK_REGIONS,
+  HK_DISTRICTS_BY_REGION,
   buildSign,
   normalizePoint,
   deriveDistrict,
+  deriveRegion,
   queryNetworkStation,
   fetchPointsForKeyword,
 };

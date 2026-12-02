@@ -13,6 +13,7 @@
     reset: $('#pp-reset'),
     error: $('#pp-error'),
     filterDistrict: $('#pp-filter-district'),
+    filterRegion: $('#pp-filter-region'),
     filterProvider: $('#pp-filter-provider'),
     search: $('#pp-search'),
     tbody: $('#pp-tbody'),
@@ -128,7 +129,9 @@
       page_size: String(PAGE_SIZE),
     });
     const district = els.filterDistrict ? String(els.filterDistrict.value || '') : '';
+    const region = els.filterRegion ? String(els.filterRegion.value || '') : '';
     const provider = els.filterProvider ? String(els.filterProvider.value || '').trim() : '';
+    if (region) params.set('region', region);
     if (district) params.set('district', district);
     if (provider) params.set('provider', provider);
 
@@ -264,6 +267,7 @@
   if (els.filterProvider) els.filterProvider.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { state.page = 1; loadPickupPoints().catch((e) => setError(e.message)); }
   });
+  if (els.filterRegion) els.filterRegion.addEventListener('change', () => { state.page = 1; loadPickupPoints().catch((e) => setError(e.message)); });
   if (els.filterDistrict) els.filterDistrict.addEventListener('change', () => { state.page = 1; loadPickupPoints().catch((e) => setError(e.message)); });
   if (els.prev) els.prev.addEventListener('click', () => { if (state.page > 1) { state.page--; loadPickupPoints().catch((e) => setError(e.message)); } });
   if (els.next) els.next.addEventListener('click', () => { if (state.page * PAGE_SIZE < state.total) { state.page++; loadPickupPoints().catch((e) => setError(e.message)); } });
