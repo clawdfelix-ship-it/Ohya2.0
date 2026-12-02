@@ -17,6 +17,14 @@ function money(n) {
   return `HK$${Number(n || 0).toFixed(2)}`;
 }
 
+// 由地址內「【順豐自取點 CODE】NAME」標記抽取自取點資料；非自取單回 null。
+function parsePickup(order) {
+  const addr = (order && order.contact_address) || '';
+  const m = addr.match(/【順豐自取點\s*([^】]*)】\s*([^\n]*)/);
+  if (!m) return null;
+  return { code: (m[1] || '').trim(), name: (m[2] || '').trim(), address: addr };
+}
+
 function renderItemsText(items) {
   return items
     .map((it) => `  ${it.quantity} x ${it.name} — ${money(Number(it.unit_price) * Number(it.quantity))}`)
@@ -66,6 +74,8 @@ function layout(title, bodyHtml, bodyText) {
 function buildOrderConfirmation(order, items) {
   if (!order.email) return null;
 
+  const pickup = parsePickup(order);
+
   const bodyText = [
     `${order.contact_name || '顧客'}，你好：`,
     '',
@@ -77,6 +87,7 @@ function buildOrderConfirmation(order, items) {
     `訂單總額：${money(order.total_amount)}`,
     `付款方式：${order.payment_method_code === 'fps' ? 'FPS 轉數快' : (order.payment_method_label || '銀行轉帳')}`,
     '',
+    pickup ? `取貨方式：順豐自取點\n取貨點：${pickup.name}${pickup.code ? `（${pickup.code}）` : ''}\n取貨地址：${pickup.address}\n` : '',
     order.note ? `訂單備註：${order.note}\n` : '',
     '如有查詢，可於會員中心查看訂單或聯絡我們。',
   ]
@@ -100,6 +111,13 @@ function buildOrderConfirmation(order, items) {
       <tr><td style="padding:4px 0;color:#666;">訂單總額</td><td style="padding:4px 0;text-align:right;font-weight:600;">${money(order.total_amount)}</td></tr>
       <tr><td style="padding:4px 0;color:#666;">付款方式</td><td style="padding:4px 0;text-align:right;">${order.payment_method_code === 'fps' ? 'FPS 轉數快' : esc(order.payment_method_label || '銀行轉帳')}</td></tr>
     </table>
+    ${pickup ? `
+    <div style="margin:0 0 16px;padding:12px 14px;border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;font-size:14px;">
+      <div style="font-weight:700;color:#047857;">🏪 順豐自取單</div>
+      <div style="margin-top:4px;font-weight:600;color:#065f46;">${esc(pickup.name)}${pickup.code ? `（${esc(pickup.code)}）` : ''}</div>
+      <div style="margin-top:4px;color:#374151;white-space:pre-line;">${esc(pickup.address)}</div>
+      <div style="margin-top:6px;color:#6b7280;font-size:12px;">收到可取貨通知後，請携同此電郵或訂單號前往上述自取點取貨。</div>
+    </div>` : ''}
     ${order.note ? `<p style="font-size:13px;color:#666;margin:16px 0 0;">訂單備註：${esc(order.note)}</p>` : ''}
   `;
 
@@ -117,9 +135,12 @@ function buildAdminNewOrder(order, items) {
   const cfg = getConfig();
   if (!cfg.notifyAddress) return null;
 
+  const pickup = parsePickup(order);
+
   const bodyText = [
     `新訂單：${order.order_number}`,
     `客戶：${order.contact_name}｜${order.contact_phone}`,
+    ...(pickup ? [`取貨方式：順豐自取點 — ${pickup.name}${pickup.code ? `（${pickup.code}）` : ''}`] : []),
     `地址：${order.contact_address || ''}`,
     `總額：${money(order.total_amount)}｜付款：${order.payment_method_code}`,
     '',
@@ -130,6 +151,7 @@ function buildAdminNewOrder(order, items) {
     <p style="margin:0 0 12px;">新訂單 <strong>${esc(order.order_number)}</strong></p>
     <table style="width:100%;font-size:14px;margin-bottom:16px;">
       <tr><td style="padding:3px 0;color:#666;">客戶</td><td style="padding:3px 0;">${esc(order.contact_name)}｜${esc(order.contact_phone)}</td></tr>
+      ${pickup ? `<tr><td style="padding:3px 0;color:#666;">取貨方式</td><td style="padding:3px 0;font-weight:600;color:#047857;">🏪 順豐自取點 — ${esc(pickup.name)}${pickup.code ? `（${esc(pickup.code)}）` : ''}</td></tr>` : ''}
       <tr><td style="padding:3px 0;color:#666;">地址</td><td style="padding:3px 0;">${esc(order.contact_address || '')}</td></tr>
       <tr><td style="padding:3px 0;color:#666;">總額</td><td style="padding:3px 0;"><strong>${money(order.total_amount)}</strong></td></tr>
       <tr><td style="padding:3px 0;color:#666;">付款</td><td style="padding:3px 0;">${esc(order.payment_method_code)}</td></tr>
