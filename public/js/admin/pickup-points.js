@@ -23,6 +23,8 @@
     modal: $('#pp-modal'),
     modalClose: $('#pp-modal-close'),
     modalTitle: $('#pp-modal-title'),
+    syncSf: $('#pp-sync-sf'),
+    syncStatus: $('#pp-sync-status'),
   };
 
   function openModal(isNew) {
@@ -50,6 +52,48 @@
     }
     els.error.classList.remove('hidden');
     els.error.textContent = msg;
+  }
+
+  function setSyncStatus(msg) {
+    if (!els.syncStatus) return;
+    if (!msg) {
+      els.syncStatus.classList.add('hidden');
+      els.syncStatus.textContent = '';
+      return;
+    }
+    els.syncStatus.classList.remove('hidden');
+    els.syncStatus.textContent = msg;
+  }
+
+  async function syncSfNetwork() {
+    if (!window.confirm('同步順豐香港全部網點？會逐個地區拉取，需時約半分鐘，完成後會自動更新列表。')) return;
+    setError('');
+    if (els.syncSf) els.syncSf.disabled = true;
+    setSyncStatus('準備同步…');
+    try {
+      const data = await adminApiRequest('/api/admin/pickup-points/sf-keywords');
+      const keywords = data.keywords || [];
+      let inserted = 0;
+      let updated = 0;
+      for (let i = 0; i < keywords.length; i++) {
+        const kw = keywords[i];
+        const r = await adminApiRequest('/api/admin/pickup-points/sync/sf', {
+          method: 'POST',
+          json: { keyword: kw },
+        });
+        inserted += r.inserted || 0;
+        updated += r.updated || 0;
+        setSyncStatus(`同步中 ${i + 1}/${keywords.length}：${kw}（新增 ${r.inserted || 0}，更新 ${r.updated || 0}）`);
+      }
+      setSyncStatus(`同步完成：新增 ${inserted}，更新 ${updated}（共 ${keywords.length} 個地區）`);
+      state.page = 1;
+      await loadPickupPoints();
+    } catch (e) {
+      setError(e && e.message ? e.message : String(e));
+      setSyncStatus('');
+    } finally {
+      if (els.syncSf) els.syncSf.disabled = false;
+    }
   }
 
   function coord(n) {
@@ -211,6 +255,7 @@
   if (els.reset) els.reset.addEventListener('click', () => clearForm());
   if (els.save) els.save.addEventListener('click', () => savePoint().catch((e) => setError(e.message)));
   if (els.create) els.create.addEventListener('click', () => { clearForm(); openModal(true); });
+  if (els.syncSf) els.syncSf.addEventListener('click', () => syncSfNetwork());
   if (els.modalClose) els.modalClose.addEventListener('click', closeModal);
   if (els.modal) els.modal.addEventListener('mousedown', (e) => {
     if (e.target === els.modal) closeModal();

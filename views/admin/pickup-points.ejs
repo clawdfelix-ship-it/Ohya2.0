@@ -3,8 +3,12 @@
 
   <div class="flex flex-wrap gap-2 items-center justify-between">
     <div class="font-bold">提貨點列表</div>
-    <button id="pp-create" class="admin-btn" type="button">新增提貨點</button>
+    <div class="flex flex-wrap gap-2">
+      <button id="pp-sync-sf" class="admin-btn-secondary" type="button">同步順豐網點</button>
+      <button id="pp-create" class="admin-btn" type="button">新增提貨點</button>
+    </div>
   </div>
+  <div id="pp-sync-status" class="text-sm text-gray-600 hidden"></div>
 
   <div class="admin-card space-y-2">
     <div class="flex flex-wrap gap-2 items-end">

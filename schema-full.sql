@@ -483,7 +483,7 @@ CREATE TABLE IF NOT EXISTS shipping_methods (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- Pickup points (Locker / convenience store / store pickup)
+-- Pickup points (Locker / convenience store / store pickup / SF 順豐網點)
 CREATE TABLE IF NOT EXISTS pickup_points (
   id SERIAL PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
@@ -492,9 +492,16 @@ CREATE TABLE IF NOT EXISTS pickup_points (
   provider VARCHAR(50) NOT NULL,
   latitude DECIMAL(10,6),
   longitude DECIMAL(10,6),
+  code VARCHAR(64),
+  source VARCHAR(20) DEFAULT 'manual' NOT NULL,
+  service_type SMALLINT,
+  telephone VARCHAR(50),
+  service_time VARCHAR(150),
   is_active BOOLEAN DEFAULT true NOT NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_pickup_points_source_code
+  ON pickup_points (source, code);
 
 -- ===========================================
 -- 5. Payment & Financial

@@ -458,18 +458,25 @@ CREATE TABLE IF NOT EXISTS shipping_methods (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- Pickup points (lokocko / 7-11 / etc)
+-- Pickup points (lokocko / 7-11 / SF 順豐網點 etc)
 CREATE TABLE IF NOT EXISTS pickup_points (
   id SERIAL PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
   address TEXT NOT NULL,
   district VARCHAR(50) NOT NULL,
-  provider VARCHAR(50) NOT NULL, -- lokocker/711/circlek/alfamart/store
+  provider VARCHAR(50) NOT NULL, -- lokocker/711/circlek/alfamart/store/sf
   latitude DECIMAL(10,6),
   longitude DECIMAL(10,6),
+  code VARCHAR(64), -- 外部點位編號（順豐 serviceCode；手動新增為 NULL）
+  source VARCHAR(20) DEFAULT 'manual' NOT NULL, -- manual | sf
+  service_type SMALLINT, -- 順豐網點類型：1=營業點 2=便利店 6=智能櫃
+  telephone VARCHAR(50),
+  service_time VARCHAR(150),
   is_active BOOLEAN DEFAULT true NOT NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_pickup_points_source_code
+  ON pickup_points (source, code);
 
 -- ===========================================
 -- 4. Payment

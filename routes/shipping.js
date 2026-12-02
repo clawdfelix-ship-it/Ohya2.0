@@ -8,6 +8,7 @@ module.exports = function(app, pool) {
   const requireAdmin = require('./middleware/auth').requireAdmin;
   const requirePermission = require('./middleware/auth').requirePermission;
   const { computeShippingFee } = require('../utils/shippingAvailability');
+  const { HK_KEYWORDS, fetchPointsForKeyword } = require('../utils/sfNetwork');
 
   // ===========================================
   // Shipping Zones & Methods (public)
@@ -310,6 +311,78 @@ module.exports = function(app, pool) {
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: '服務器錯誤' });
+    }
+  });
+
+  // ===========================================
+  // Sync SF Express HK network points (順豐網點一鍵同步)
+  // ===========================================
+
+  let sfColumnsEnsured = false;
+  async function ensureSfColumns() {
+    if (sfColumnsEnsured) return;
+    await pool.query(`
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS code VARCHAR(64);
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'manual';
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS service_type SMALLINT;
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS telephone VARCHAR(50);
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS service_time VARCHAR(150);
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_pickup_points_source_code
+        ON pickup_points (source, code);
+    `);
+    sfColumnsEnsured = true;
+  }
+
+  // 回傳掃描用嘅地區關鍵字清單（前端逐個 call 同步）
+  app.get('/api/admin/pickup-points/sf-keywords', requireAdmin, (req, res) => {
+    res.json({ keywords: HK_KEYWORDS });
+  });
+
+  // 同步單一關鍵字嘅順豐網點落 pickup_points（provider = 'sf'）
+  app.post('/api/admin/pickup-points/sync/sf', requirePermission('*'), async (req, res) => {
+    try {
+      await ensureSfColumns();
+      const keyword = String((req.body && req.body.keyword) || '').trim();
+      if (!keyword) return res.status(400).json({ error: '缺少 keyword' });
+
+      const points = await fetchPointsForKeyword(keyword);
+
+      let inserted = 0;
+      let updated = 0;
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        for (const p of points) {
+          const r = await client.query(`
+            INSERT INTO pickup_points
+              (name, address, district, provider, latitude, longitude, code, source, service_type, telephone, service_time)
+            VALUES ($1, $2, $3, 'sf', $4, $5, $6, 'sf', $7, $8, $9)
+            ON CONFLICT (source, code) DO UPDATE SET
+              name = EXCLUDED.name,
+              address = EXCLUDED.address,
+              latitude = EXCLUDED.latitude,
+              longitude = EXCLUDED.longitude,
+              service_type = EXCLUDED.service_type,
+              telephone = EXCLUDED.telephone,
+              service_time = EXCLUDED.service_time,
+              is_active = true
+            RETURNING (xmax = 0) AS inserted
+          `, [p.name, p.address, keyword, p.latitude, p.longitude, p.code, p.serviceType, p.telephone, p.serviceTime]);
+          if (r.rows[0] && r.rows[0].inserted) inserted++;
+          else updated++;
+        }
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      } finally {
+        client.release();
+      }
+
+      res.json({ success: true, keyword, fetched: points.length, inserted, updated });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: err.message || '服務器錯誤' });
     }
   });
 

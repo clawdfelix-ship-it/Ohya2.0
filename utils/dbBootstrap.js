@@ -392,6 +392,18 @@ const CORE_BOOTSTRAP_STEPS = [
     `,
   },
   {
+    name: 'pickup points sf sync columns',
+    sql: `
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS code VARCHAR(64);
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS source VARCHAR(20) NOT NULL DEFAULT 'manual';
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS service_type SMALLINT;
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS telephone VARCHAR(50);
+      ALTER TABLE pickup_points ADD COLUMN IF NOT EXISTS service_time VARCHAR(150);
+      CREATE UNIQUE INDEX IF NOT EXISTS uniq_pickup_points_source_code
+        ON pickup_points (source, code);
+    `,
+  },
+  {
     name: 'payment methods',
     sql: `
       CREATE TABLE IF NOT EXISTS payment_methods (
