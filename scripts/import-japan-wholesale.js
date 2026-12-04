@@ -26,6 +26,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
+const currency = require('../utils/currency');
 
 const args = process.argv.slice(2);
 const DRY_RUN = args.includes('--dry-run');
@@ -39,12 +40,8 @@ function classify(sim) {
 
 function markupMultiplier(priceJpy, tiers) {
   // tiers: [{ max_jpy, multiplier }, ...] sorted ascending by max_jpy (null = ∞)
-  for (const t of tiers) {
-    if (t.max_jpy === null || priceJpy < t.max_jpy) {
-      return t.multiplier;
-    }
-  }
-  return tiers[tiers.length - 1].multiplier; // fallback to last tier
+  // 2026-12-03: 改用 utils/currency.js 嘅統一實作（單一真相源），避免兩邊走樣
+  return currency.markupMultiplier(priceJpy, tiers);
 }
 
 async function main() {
@@ -70,7 +67,9 @@ async function main() {
   }
   const fx = parseFloat(fxRows[0].value);
   const tiers = markupRows[0].value;
-  console.log(`FX = ${fx} (JPY/HKD ×100)`);
+  // fx.jpy_hkd 單位係 JPY per 100 HKD → 換算成 HKD per 1 JPY 先可以用
+  const hkdPerJpy = currency.jpyHkdRatePer100(fx);
+  console.log(`FX = ${fx} (JPY per 100 HKD) → ${hkdPerJpy} HKD per 1 JPY`);
   console.log(`Markup tiers:`, tiers);
 
   // 2. Load match preview from stage.tmp_match_preview
@@ -112,9 +111,10 @@ async function main() {
   for (const m of matches) {
     const cls = classify(m.sim_max);
     const costJpy = parseFloat(m.price_jpy);
-    const costHkd = Math.round((costJpy / 100) * fx * 100) / 100;
+    // 2026-12-03: 改用 utils/currency.js 統一 API（fx 已換算成 HKD per 1 JPY）
+    const costHkd = currency.jpyCostToHkd(costJpy, hkdPerJpy);
     const markup = markupMultiplier(costJpy, tiers);
-    const wholesaleHkd = Math.round(costHkd * markup * 100) / 100;
+    const wholesaleHkd = currency.wholesalePriceFromCost(costHkd, costJpy, tiers);
 
     const row = {
       status: cls,
@@ -151,7 +151,7 @@ async function main() {
       excel_sku: u.sku,
       excel_name: u.name,
       price_jpy: parseFloat(u.price_jpy),
-      cost_hkd: Math.round((parseFloat(u.price_jpy) / 100) * fx * 100) / 100,
+      cost_hkd: currency.jpyCostToHkd(parseFloat(u.price_jpy), hkdPerJpy),
     });
   }
 
