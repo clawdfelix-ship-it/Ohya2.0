@@ -78,7 +78,7 @@ function isRetryableError(err) {
  * configured / sending failed (error is logged, never thrown — callers are in
  * request paths that must not fail because of SMTP).
  *
- * @param {{to:string, subject:string, html:string, text?:string, cc?:string, bcc?:string}} message
+ * @param {{to:string, subject:string, html:string, text?:string, cc?:string, bcc?:string, attachments?:Array}} message
  */
 async function sendMail(message) {
   const cfg = getConfig();
@@ -104,6 +104,7 @@ async function sendMail(message) {
         subject: message.subject,
         text: message.text || '',
         html: message.html || '',
+        attachments: message.attachments,
       });
       return info;
     } catch (err) {

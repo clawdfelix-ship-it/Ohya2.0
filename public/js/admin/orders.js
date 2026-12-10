@@ -106,6 +106,23 @@
     }
   }
 
+  async function sendOrderInvoice(path, button) {
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = '正在寄出…';
+    setError('');
+    try {
+      const result = await adminApiRequest(path, { method: 'POST', json: {} });
+      const to = result && result.to ? `，已寄至 ${result.to}` : '';
+      showSuccess(document.getElementById('orders-toolbar') || els.tbody.parentNode, `發票已電郵畀客戶${to}`);
+    } catch (error) {
+      setError(error.message || '寄出發票電郵失敗，請稍後再試');
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
+  }
+
   const statusLabel = {
     pending: '待付款',
     paid: '已付款',
@@ -655,6 +672,10 @@
       el('button', {
         class: 'admin-btn-secondary', type: 'button', text: '一鍵輸出 PDF INVOICE',
         onclick: (event) => downloadOrderPdf(`/api/admin/orders/${encodeURIComponent(order.id)}/export.pdf`, event.currentTarget),
+      }),
+      el('button', {
+        class: 'admin-btn-secondary', type: 'button', text: '✉️ 一鍵電郵 PDF 畀客戶',
+        onclick: (event) => sendOrderInvoice(`/api/admin/orders/${encodeURIComponent(order.id)}/send-invoice`, event.currentTarget),
       }),
       timelineBox,
       el('div', { text: `客戶：${order.username || ''} ${order.contact ? '(' + order.contact + ')' : ''}` }),

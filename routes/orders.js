@@ -542,6 +542,54 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
   app.get('/api/admin/orders/export.pdf', requirePermission('orders:read'), (req, res) => exportOrderInvoices(req, res));
   app.get('/api/admin/orders/:id/export.pdf', requirePermission('orders:read'), (req, res) => exportOrderInvoices(req, res, req.params.id));
 
+  // Admin: 一鍵將 PDF INVOICE 電郵畀客戶（聯絡電郵優先，否則用帳戶電郵）
+  app.post('/api/admin/orders/:id/send-invoice', requirePermission('orders:write'), async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: '訂單 ID 唔正確' });
+
+      const { isMailConfigured, sendMail } = require('../utils/mailer');
+      if (!isMailConfigured()) {
+        return res.status(503).json({ error: '系統未設定電郵（ZOHO SMTP），暫時無法寄出' });
+      }
+
+      const orders = (await pool.query(`
+        SELECT o.*, u.username, u.email AS account_email
+        FROM orders o
+        LEFT JOIN users u ON o.user_id = u.id
+        WHERE o.id = $1
+      `, [id])).rows;
+      if (!orders.length) return res.status(404).json({ error: '訂單不存在' });
+
+      const items = (await pool.query(`
+        SELECT oi.*,
+               COALESCE(NULLIF(oi.product_name, ''), p.name) AS product_name,
+               COALESCE(oi.subtotal, oi.quantity * oi.unit_price) AS subtotal
+        FROM order_items oi
+        LEFT JOIN products p ON p.id = oi.product_id
+        WHERE oi.order_id = $1
+        ORDER BY oi.id
+      `, [id])).rows;
+
+      const { buildOrderInvoiceEmail } = require('../utils/orderEmails');
+      const order = orders[0];
+      const pdf = await buildOrderInvoicePdf(orders, new Map([[id, items]]), storeInfo);
+      const msg = buildOrderInvoiceEmail(
+        { ...order, email: order.account_email },
+        { filename: safeInvoiceFilename(orders), pdfBuffer: pdf }
+      );
+      if (!msg) return res.status(400).json({ error: '客戶未提供電郵地址，無法寄出' });
+
+      const info = await sendMail(msg);
+      if (!info || !info.messageId) return res.status(502).json({ error: '電郵寄出失敗，請稍後再試' });
+
+      res.json({ ok: true, to: msg.to });
+    } catch (err) {
+      console.error('Admin send invoice email error:', err);
+      if (!res.headersSent) res.status(500).json({ error: '寄出發票電郵失敗，請稍後再試' });
+    }
+  });
+
   // Admin: Get all orders
   app.get('/api/admin/orders', requirePermission('orders:read'), async (req, res) => {
     try {

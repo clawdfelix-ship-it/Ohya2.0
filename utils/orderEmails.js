@@ -186,6 +186,53 @@ function buildAdminNewOrder(order, items) {
   };
 }
 
+/**
+ * Build the customer invoice email with the order PDF attached.
+ * 收件人：order.contact_email（後台填嘅聯絡電郵）優先，否則用帳戶電郵 order.email；
+ * 兩者皆無 → 回 null（呼叫方回 400）。
+ *
+ * @param {object} order order_number / contact_name / total_amount，
+ *                       以及 contact_email 或 email 其中之一
+ * @param {{filename?:string, pdfBuffer?:Buffer}} opts
+ */
+function buildOrderInvoiceEmail(order, opts = {}) {
+  const to = String(order.contact_email || order.email || '').trim();
+  if (!to) return null;
+
+  const bodyText = [
+    `${order.contact_name || '顧客'}，你好：`,
+    '',
+    `多謝你嘅訂購，附上訂單 ${order.order_number} 嘅發票（PDF）。`,
+    '',
+    `訂單總額：${money(order.total_amount)}`,
+    order.note ? `訂單備註：${order.note}` : '',
+    '',
+    '如有查詢，可於會員中心查看訂單或聯絡我們。',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const bodyHtml = `
+    <p style="margin:0 0 12px;">${esc(order.contact_name || '顧客')}，你好：</p>
+    <p style="margin:0 0 16px;">多謝你嘅訂購，附上訂單 <strong>${esc(order.order_number)}</strong> 嘅發票（PDF）。</p>
+    <table style="width:100%;font-size:14px;margin-bottom:8px;">
+      <tr><td style="padding:4px 0;color:#666;">訂單總額</td><td style="padding:4px 0;text-align:right;font-weight:600;">${money(order.total_amount)}</td></tr>
+    </table>
+    ${order.note ? `<p style="font-size:13px;color:#666;margin:16px 0 0;">訂單備註：${esc(order.note)}</p>` : ''}
+  `;
+
+  const tpl = layout(`訂單發票｜${order.order_number}`, bodyHtml, bodyText);
+  return {
+    to,
+    subject: `【Ohya】訂單發票 ${order.order_number}`,
+    html: tpl.html,
+    text: tpl.text,
+    attachments: opts.pdfBuffer
+      ? [{ filename: opts.filename || 'invoice.pdf', content: opts.pdfBuffer, contentType: 'application/pdf' }]
+      : [],
+  };
+}
+
 async function sendOrderConfirmation(order, items) {
   const msg = buildOrderConfirmation(order, items);
   return msg ? sendMail(msg) : null;
@@ -199,6 +246,7 @@ async function sendAdminNewOrder(emailOrder, itemRows) {
 module.exports = {
   buildOrderConfirmation,
   buildAdminNewOrder,
+  buildOrderInvoiceEmail,
   sendOrderConfirmation,
   sendAdminNewOrder,
 };
