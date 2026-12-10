@@ -437,6 +437,7 @@ try {
   require('./routes/products')(app, pool, requireAdmin);
   require('./routes/products-full')(app, pool);
   require('./routes/agent-products')(app, pool);
+  require('./routes/agent-orders')(app, pool);
   require('./routes/cart')(app, pool, requireAuth);
   require('./routes/orders')(app, pool, requireAuth, requireAdmin);
   require('./routes/admin-order-edit')(app, pool);
