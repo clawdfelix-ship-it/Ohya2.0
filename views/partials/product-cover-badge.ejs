@@ -1,5 +1,7 @@
-<%# 封面現貨標籤：只有後台確認有庫存（stock > 0）先顯示，加大字級方便客人一眼認出。 %>
+<%# 封面供貨標籤：有庫存（stock > 0）顯示綠色「現貨」，否則顯示紅色「預購」，加大字級方便客人一眼認出。 %>
 <% const coverBadgeClass = typeof className === 'string' ? className : ''; %>
 <% if (typeof inStock !== 'undefined' && inStock === true) { %>
 <span data-cover-badge="in-stock" class="inline-flex items-center rounded-full bg-emerald-500 px-3 py-1.5 text-sm font-black leading-none tracking-wide text-white shadow-lg ring-1 ring-emerald-300/60 <%= coverBadgeClass %>">現貨</span>
+<% } else if (typeof inStock !== 'undefined') { %>
+<span data-cover-badge="preorder" class="inline-flex items-center rounded-full bg-red-600 px-3 py-1.5 text-sm font-black leading-none tracking-wide text-white shadow-lg ring-1 ring-red-300/60 <%= coverBadgeClass %>">預購</span>
 <% } %>
