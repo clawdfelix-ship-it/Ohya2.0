@@ -80,7 +80,7 @@
         el('td', { class: 'tabular-nums', text: r.match_source_jan || '' }),
         el('td', {}, [simCell(r.match_sim)]),
         el('td', { class: 'tabular-nums', text: r.cost_price_jpy != null ? '¥' + Number(r.cost_price_jpy).toFixed(0) : '' }),
-        el('td', { class: 'tabular-nums text-amber-700', text: r.wholesale_price_hkd != null ? 'HK$' + Number(r.wholesale_price_hkd).toFixed(2) : '' }),
+        el('td', { class: 'tabular-nums text-amber-700', text: r.wholesale_price_hkd != null ? 'HK$' + Number(r.wholesale_price_hkd).toFixed(1) : '' }),
         el('td', { class: 'whitespace-nowrap' }, [
           el('button', { class: 'admin-link-btn', type: 'button', text: '確認', onclick: singleAction(r, 'confirm') }),
           el('span', { text: ' ' }),

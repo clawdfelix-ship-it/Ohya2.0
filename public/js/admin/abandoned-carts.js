@@ -151,7 +151,7 @@
         el('td', { text: isoToDisplay(c.created_at) }),
         el('td', { text: contactLabel(c) || '—' }),
         contentTd,
-        el('td', { text: total !== null ? 'HK$' + total.toFixed(2) : '—' }),
+        el('td', { text: total !== null ? 'HK$' + total.toFixed(1) : '—' }),
         reminderTd,
         actionTd,
       ]));

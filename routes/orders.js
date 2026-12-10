@@ -144,7 +144,7 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       cartResult.rows.forEach(item => {
         subtotal += Number(item.price) * Number(item.quantity);
       });
-      const subtotalMoney = Number(subtotal.toFixed(2));
+      const subtotalMoney = Number(subtotal.toFixed(1));
 
       // ---- 積分兌換：伺服器權威驗證（唔信前台） ----
       let pointsDiscount = 0;
@@ -181,7 +181,7 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         const redeemHkd = pointsCfg.redeemHkd;
         appliedRedeem = Math.floor(pointsDiscount * redeemHkd);
         if (appliedRedeem > balance) appliedRedeem = balance;
-        pointsDiscount = Number((appliedRedeem / redeemHkd).toFixed(2));
+        pointsDiscount = Number((appliedRedeem / redeemHkd).toFixed(1));
 
         if (appliedRedeem <= 0 || pointsDiscount <= 0) {
           await client.query('ROLLBACK');
@@ -189,7 +189,7 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         }
       }
 
-      const totalMoney = Number((subtotalMoney - pointsDiscount).toFixed(2));
+      const totalMoney = Number((subtotalMoney - pointsDiscount).toFixed(1));
 
       const orderResult = await client.query(`
         INSERT INTO orders
@@ -210,7 +210,7 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
           userId,
           points: -appliedRedeem,
           type: 'redeem',
-          description: '結帳兌換即減 HK$' + pointsDiscount.toFixed(2),
+          description: '結帳兌換即減 HK$' + pointsDiscount.toFixed(1),
           orderId,
         });
       }

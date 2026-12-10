@@ -90,10 +90,10 @@ test('PDF 有 embed 字型（中文字唔可以變豆腐格）', async () => {
   assert.ok(/FontFile2/.test(str), '應該有 embed 嘅 TrueType 字型');
 });
 
-test('money 格式：港幣 2 位小數', () => {
-  assert.equal(money(100), 'HK$100.00');
-  assert.equal(money(58.03), 'HK$58.03');
-  assert.equal(money(0), 'HK$0.00');
+test('money 格式：港幣 1 位小數', () => {
+  assert.equal(money(100), 'HK$100.0');
+  assert.equal(money(58.03), 'HK$58.0');
+  assert.equal(money(0), 'HK$0.0');
   assert.equal(money(null), '-');
   assert.equal(money('abc'), '-');
 });

@@ -262,9 +262,9 @@
 
       appliedRedeemPts = pts;
       pointsDiscount = pts / POINTS_RATE.redeemHkd;
-      if (preview) preview.textContent = pts + ' 分 → 即減 HK$' + pointsDiscount.toFixed(2);
+      if (preview) preview.textContent = pts + ' 分 → 即減 HK$' + pointsDiscount.toFixed(1);
       if (discRow) discRow.style.display = 'flex';
-      if (discPrice) discPrice.textContent = '-HK$' + pointsDiscount.toFixed(2);
+      if (discPrice) discPrice.textContent = '-HK$' + pointsDiscount.toFixed(1);
     }
 
     function bindPointsUI() {

@@ -74,7 +74,7 @@
       const i = el('input', {
         class: 'admin-input',
         type: 'number',
-        step: '0.01',
+        step: '0.1',
         min: '0',
         placeholder: placeholder || '',
       });

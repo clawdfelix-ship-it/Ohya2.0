@@ -115,15 +115,15 @@
 
   function moneyHKD(n) {
     const x = Number(n);
-    if (Number.isNaN(x)) return 'HK$ 0.00';
-    return 'HK$ ' + x.toFixed(2);
+    if (Number.isNaN(x)) return 'HK$ 0.0';
+    return 'HK$ ' + x.toFixed(1);
   }
 
   function moneyOrDash(n) {
     if (n === null || n === undefined || n === '') return '—';
     const x = Number(n);
     if (Number.isNaN(x)) return '—';
-    return 'HK$ ' + x.toFixed(2);
+    return 'HK$ ' + x.toFixed(1);
   }
 
   function numberInt(n) {
@@ -413,7 +413,7 @@
     const x = Number(r.value);
     if (Number.isNaN(x)) return '—';
     if (r.type === 'percent') return x.toFixed(2) + '%';
-    return 'HK$ ' + x.toFixed(2);
+    return 'HK$ ' + x.toFixed(1);
   }
 
   function renderCoupons(rows) {

@@ -15,7 +15,7 @@
 
   const num = (n) => Number.isFinite(Number(n)) ? Number(n) : 0;
   const intFmt = (n) => num(n).toLocaleString('zh-HK');
-  const money = (n) => 'HK$ ' + num(n).toLocaleString('zh-HK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = (n) => 'HK$ ' + num(n).toLocaleString('zh-HK', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
   function setText(sel, value) {
     const node = $(sel);

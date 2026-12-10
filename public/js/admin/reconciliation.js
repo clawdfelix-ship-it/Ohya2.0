@@ -25,7 +25,7 @@
   function money(n) {
     const x = Number(n);
     if (!Number.isFinite(x)) return String(n ?? '');
-    return 'HK$ ' + x.toFixed(2);
+    return 'HK$ ' + x.toFixed(1);
   }
 
   function renderList(container, rows, renderRow) {

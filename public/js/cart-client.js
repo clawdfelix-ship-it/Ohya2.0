@@ -34,7 +34,7 @@
 
   // --- 價格（cents → HK$）---
   function formatPrice(cents) {
-    return 'HK$' + (Number(cents || 0) / 100).toFixed(0);
+    return 'HK$' + (Number(cents || 0) / 100).toFixed(1);
   }
 
   // --- 訪客 cart ---

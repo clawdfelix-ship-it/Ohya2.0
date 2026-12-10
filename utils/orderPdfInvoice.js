@@ -56,7 +56,7 @@ function money(value) {
   if (value === null || value === undefined || value === '') return '-';
   const n = Number(value);
   if (!Number.isFinite(n)) return '-';
-  return `HK$${n.toFixed(2)}`;
+  return `HK$${n.toFixed(1)}`;
 }
 
 function hongKongTime(value) {

@@ -21,7 +21,7 @@
   var currentController = null;
   var items = [];              // 目前 panel 內可選列（{type,href,label,el}）
   var activeIndex = -1;
-  var priced = new Intl.NumberFormat('zh-HK', { style: 'currency', currency: 'HKD', maximumFractionDigits: 0 });
+  var priced = new Intl.NumberFormat('zh-HK', { style: 'currency', currency: 'HKD', minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {

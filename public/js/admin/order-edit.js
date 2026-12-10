@@ -6,8 +6,8 @@
    ========================================================================== */
 (function () {
   const { el, adminApiRequest, adminEscapeHtml: esc } = window.AdminCommon;
-  const round2 = (n) => Math.round(Number(n) * 100) / 100;
-  const money = (n) => 'HK$ ' + round2(n).toFixed(2);
+  const round1 = (n) => Math.round(Number(n) * 10) / 10;
+  const money = (n) => 'HK$ ' + round1(n).toFixed(1);
 
   // 已出貨數量（由 items 上冇直接帶，用 relations/fulfillment；呢度簡化用 cached）
   // 為支援鎖定，後端 items 冇 shipped 欄位，我哋另外 fetch（見 fetchShippedMap）。
@@ -43,8 +43,8 @@
           class: 'admin-input w-24',
           type: 'number',
           min: '0',
-          step: '0.01',
-          value: String(Number(it.unit_price).toFixed(2)),
+          step: '0.1',
+          value: String(Number(it.unit_price).toFixed(1)),
         });
 
         const saveRowBtn = el('button', {
@@ -76,7 +76,7 @@
             setError('');
             await adminApiRequest(`/api/admin/orders/${orderId}/items/${itemId}`, {
               method: 'PUT',
-              json: { quantity: qty, unit_price: round2(price) },
+              json: { quantity: qty, unit_price: round1(price) },
             });
             await refresh();
           } catch (e) {

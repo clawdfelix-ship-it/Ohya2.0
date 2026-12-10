@@ -50,7 +50,7 @@
       els.tbody.appendChild(el('tr', {}, [
         el('td', { text: String(r.id) }),
         el('td', { text: r.order_number || String(r.order_id) }),
-        el('td', { text: 'HK$ ' + Number(r.amount).toFixed(2) }),
+        el('td', { text: 'HK$ ' + Number(r.amount).toFixed(1) }),
         el('td', { text: statusLabel[r.status] || r.status }),
         el('td', {}, [el('button', { class: 'admin-link-btn', text: '打開', onclick: () => openDetail(r) })]),
       ]));
@@ -99,7 +99,7 @@
     els.detail.appendChild(el('div', { class: 'space-y-2' }, [
       el('div', { class: 'font-bold', text: `退款 #${r.id}` }),
       el('div', { text: `訂單：${r.order_number || r.order_id}` }),
-      el('div', { text: `金額：HK$ ${Number(r.amount).toFixed(2)}／狀態：${statusLabel[r.status] || r.status}` }),
+      el('div', { text: `金額：HK$ ${Number(r.amount).toFixed(1)}／狀態：${statusLabel[r.status] || r.status}` }),
       el('div', { class: 'flex gap-2' }, [approveBtn, rejectBtn, completeBtn]),
     ]));
   }

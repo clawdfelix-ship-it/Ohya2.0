@@ -121,8 +121,8 @@
             </div>
 <% if (typeof showWholesale !== 'undefined' && showWholesale && product.wholesale && product.wholesale.min_w != null) { %>
   <% const w = product.wholesale;
-     const fmtW = (v) => 'HK$' + Number(v).toFixed(2);
-     const wsRange = Number(w.min_w) !== Number(w.max_w) ? fmtW(w.min_w) + '–' + Number(w.max_w).toFixed(2) : fmtW(w.min_w); %>
+     const fmtW = (v) => 'HK$' + Number(v).toFixed(1);
+     const wsRange = Number(w.min_w) !== Number(w.max_w) ? fmtW(w.min_w) + '–' + Number(w.max_w).toFixed(1) : fmtW(w.min_w); %>
   <div class="mt-4 rounded-xl border border-amber-300/40 bg-amber-50 px-4 py-3">
     <div class="flex items-center gap-2">
       <span class="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-700">批發價</span>

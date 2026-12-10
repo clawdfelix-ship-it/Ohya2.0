@@ -78,7 +78,7 @@ module.exports = function(app, pool) {
       res.json({
         success: true,
         coupon,
-        discount_amount: parseFloat(discountAmount.toFixed(2))
+        discount_amount: parseFloat(discountAmount.toFixed(1))
       });
     } catch (err) {
       console.error(err);

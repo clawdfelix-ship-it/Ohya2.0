@@ -615,6 +615,33 @@ const CORE_BOOTSTRAP_STEPS = [
       ON CONFLICT DO NOTHING;
     `,
   },
+  {
+    // 全站金額統一 1 位小數：所有 DECIMAL(10,2) 金額欄位改為 DECIMAL(10,1)。
+    // Postgres 轉型自動四捨五入現有值（含歷史交易）；已轉過時為 no-op（冪等）。
+    // 排除非金額欄位：weight、百分比（DECIMAL(5,2)）、經緯度（DECIMAL(10,6)）等。
+    name: 'money columns 1 decimal',
+    sql: `
+      DO $$
+      DECLARE
+        r RECORD;
+      BEGIN
+        FOR r IN
+          SELECT table_name, column_name
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND data_type = 'numeric'
+            AND numeric_scale = 2
+            AND numeric_precision >= 10
+            AND column_name <> 'weight'
+        LOOP
+          EXECUTE format(
+            'ALTER TABLE %I ALTER COLUMN %I TYPE DECIMAL(10,1) USING %I::DECIMAL(10,1)',
+            r.table_name, r.column_name, r.column_name
+          );
+        END LOOP;
+      END $$;
+    `,
+  },
 ];
 
 async function bootstrapCoreSchema(pool) {

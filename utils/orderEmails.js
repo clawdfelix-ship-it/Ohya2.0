@@ -14,7 +14,7 @@ function esc(value) {
 }
 
 function money(n) {
-  return `HK$${Number(n || 0).toFixed(2)}`;
+  return `HK$${Number(n || 0).toFixed(1)}`;
 }
 
 function paymentLabel(order) {

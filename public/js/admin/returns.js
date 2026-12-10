@@ -76,7 +76,7 @@
     const adminNote = el('textarea', { class: 'admin-input w-full', rows: '3' }, []);
     adminNote.value = rr.admin_note || '';
 
-    const refundAmount = el('input', { class: 'admin-input w-full', type: 'number', step: '0.01', value: rr.refund_amount || '' });
+    const refundAmount = el('input', { class: 'admin-input w-full', type: 'number', step: '0.1', value: rr.refund_amount || '' });
     const tracking = el('input', { class: 'admin-input w-full', value: rr.tracking_number || '', placeholder: '退貨單號（可選）' });
 
     const saveBtn = el('button', {

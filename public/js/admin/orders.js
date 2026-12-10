@@ -47,7 +47,7 @@
     if (n === null || n === undefined) return '';
     const x = Number(n);
     if (Number.isNaN(x)) return String(n);
-    return 'HK$ ' + x.toFixed(2);
+    return 'HK$ ' + x.toFixed(1);
   }
 
   async function downloadOrderPdf(path, button) {

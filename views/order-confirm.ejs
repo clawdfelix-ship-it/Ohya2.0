@@ -34,7 +34,7 @@
     <% } else { %>
       <%
         // orders 表金額單位為 HKD（DECIMAL），唔係 cents
-        const money = (v) => 'HK$' + Number(v || 0).toFixed(0);
+        const money = (v) => 'HK$' + Number(v || 0).toFixed(1);
         const payLabel = order.payment_method_code === 'fps' ? 'FPS 轉數快'
           : order.payment_method_code === 'payme' ? 'PayMe'
           : order.payment_method_code === 'bank_transfer' ? '銀行轉帳'

@@ -303,7 +303,7 @@
       const isActive = p.status === 'active';
       const productName = p.name_zh_hk || p.name || '';
       const price = Number(p.price || 0);
-      const priceLabel = price > 0 ? 'HK$' + price.toFixed(2) : '未定價';
+      const priceLabel = price > 0 ? 'HK$' + price.toFixed(1) : '未定價';
 
       // ---- 手機卡片 ----
       if (els.cards) {
@@ -364,14 +364,14 @@
       // ---- 成本 / 批發 /零售三欄（Japan import rollup）----
       const fmtRange = (lo, hi, prefix) => {
         if (lo == null && hi == null) return '—';
-        const f = (v) => prefix + Number(v).toFixed(2);
-        if (lo != null && hi != null && Number(lo) !== Number(hi)) return f(lo) + '–' + Number(hi).toFixed(2);
+        const f = (v) => prefix + Number(v).toFixed(1);
+        if (lo != null && hi != null && Number(lo) !== Number(hi)) return f(lo) + '–' + Number(hi).toFixed(1);
         return f(lo != null ? lo : hi);
       };
       const price3 = el('td', { class: 'whitespace-nowrap text-xs leading-5 tabular-nums' }, [
         el('div', { class: 'text-gray-400', text: '成本 ' + fmtRange(p.min_cost_price, p.max_cost_price, 'HK$') }),
         el('div', { class: 'text-amber-700', text: '批發 ' + fmtRange(p.min_wholesale_price_hkd, p.max_wholesale_price_hkd, 'HK$') }),
-        el('div', { class: 'text-gray-900', text: '零售 ' + (price > 0 ? 'HK$' + price.toFixed(2) : '未定價') }),
+        el('div', { class: 'text-gray-900', text: '零售 ' + (price > 0 ? 'HK$' + price.toFixed(1) : '未定價') }),
       ]);
 
       const tr = el('tr', {}, [
@@ -471,28 +471,28 @@
       const costInput = el('input', {
         class: 'admin-input w-full',
         type: 'number',
-        step: '0.01',
+        step: '0.1',
         value: sku.cost_price ?? '',
         oninput: (e) => { sku.cost_price = e.target.value === '' ? null : Number(e.target.value); }
       });
       const priceInput = el('input', {
         class: 'admin-input w-full',
         type: 'number',
-        step: '0.01',
+        step: '0.1',
         value: sku.price ?? '',
         oninput: (e) => { sku.price = e.target.value === '' ? null : Number(e.target.value); }
       });
       const jpyCostInput = el('input', {
         class: 'admin-input w-full',
         type: 'number',
-        step: '0.01',
+        step: '0.1',
         value: sku.cost_price_jpy ?? '',
         oninput: (e) => { sku.cost_price_jpy = e.target.value === '' ? null : Number(e.target.value); }
       });
       const wholesaleInput = el('input', {
         class: 'admin-input w-full',
         type: 'number',
-        step: '0.01',
+        step: '0.1',
         value: sku.wholesale_price_hkd ?? '',
         oninput: (e) => { sku.wholesale_price_hkd = e.target.value === '' ? null : Number(e.target.value); }
       });

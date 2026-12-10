@@ -512,7 +512,8 @@ function getSampleCategories() {
 
 function formatPrice(price) {
   // 全站價格以 cents 儲存，前台統一顯示港幣 HK$（P1 修正，唔再用日圓 ¥）
-  return 'HK$' + (price / 100).toFixed(0);
+  // 金額統一 1 位小數
+  return 'HK$' + (price / 100).toFixed(1);
 }
 
 // 銀行轉帳 / FPS 收款資料（預設值喺 utils/storeInfo，可用環境變數覆蓋）
@@ -1392,7 +1393,7 @@ app.use(async (req, res, next) => {
         '@type': 'Offer',
         url: productUrl,
         priceCurrency: 'HKD',
-        price: priceHkd.toFixed(2),
+        price: priceHkd.toFixed(1),
         availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
         itemCondition: 'https://schema.org/NewCondition',
         seller: { '@type': 'Organization', name: 'OHYA2.0' },

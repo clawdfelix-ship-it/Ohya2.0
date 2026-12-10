@@ -56,7 +56,7 @@
     if (n === null || n === undefined || n === '') return '—';
     const x = Number(n);
     if (Number.isNaN(x)) return '—';
-    return 'HK$ ' + x.toFixed(2);
+    return 'HK$ ' + x.toFixed(1);
   }
 
   function percent(n) {

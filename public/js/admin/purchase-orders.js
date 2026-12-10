@@ -48,7 +48,7 @@
     if (n === null || n === undefined) return '';
     const x = Number(n);
     if (Number.isNaN(x)) return String(n);
-    return 'HK$ ' + x.toFixed(2);
+    return 'HK$ ' + x.toFixed(1);
   }
 
   function buildOptions(select, options, includeEmpty, emptyLabel) {
@@ -187,7 +187,7 @@
     const tbody = el('tbody', {});
     for (const it of createItems) {
       const qtyInput = el('input', { class: 'admin-input', type: 'number', step: '1', min: '1', value: String(it.quantity || 1) });
-      const costInput = el('input', { class: 'admin-input', type: 'number', step: '0.01', min: '0', value: String(it.cost_price ?? 0) });
+      const costInput = el('input', { class: 'admin-input', type: 'number', step: '0.1', min: '0', value: String(it.cost_price ?? 0) });
       const removeBtn = el('button', {
         class: 'admin-link-btn',
         type: 'button',
