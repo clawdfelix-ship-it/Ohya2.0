@@ -5,7 +5,7 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
   const { createOrderService } = require('../utils/orderService');
   const { buildOrderWorkbook, safeOrderFilename } = require('../utils/orderExcelExport');
   const { buildOrderExportQuery } = require('../lib/orderExportQuery');
-  const { buildOrderInvoicePdf, safeInvoiceFilename } = require('../utils/orderPdfInvoice');
+  const { buildOrderInvoicePdf, safeInvoiceFilename, FONT_PATH } = require('../utils/orderPdfInvoice');
   const { storeInfo } = require('../utils/storeInfo');
 
   // 入數證明：memory storage，只收圖片，上限 8MB
@@ -522,7 +522,19 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       res.send(buffer);
     } catch (err) {
       console.error('Admin order PDF invoice error:', err);
-      if (!res.headersSent) res.status(500).json({ error: '輸出 PDF INVOICE 失敗，請稍後再試' });
+      if (!res.headersSent) {
+        // 診斷用：暫時將底層錯誤回傳（此 endpoint 已受 requirePermission('orders:read') 保護）
+        let fontDiag = null;
+        try {
+          fontDiag = { path: FONT_PATH, exists: require('fs').existsSync(FONT_PATH) };
+        } catch (_) { /* ignore */ }
+        res.status(500).json({
+          error: '輸出 PDF INVOICE 失敗，請稍後再試',
+          detail: err && (err.message || String(err)),
+          code: err && err.code,
+          fontDiag,
+        });
+      }
     }
   }
 
