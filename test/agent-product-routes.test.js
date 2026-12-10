@@ -313,3 +313,46 @@ test('scope, unknown fields, validation, audit failure and DB errors fail safely
   assert.equal(fixture.state.rollbacks > 0, true);
   assert.equal(JSON.stringify(await failed.json()).includes('SQL'), false);
 });
+
+// Felix 2026-12-10 #4：成本／批發價只保留係網站（DB），agent API 任何出口都唔可以輸出。
+test('agent product API never exposes cost/wholesale fields on GET or PATCH (#4)', async (t) => {
+  // 1) GET：product 同 skus 都要剝走成本欄，但售價／會員價保留。
+  const readFixture = createFixture();
+  const readApp = await makeApp(readFixture); t.after(readApp.close);
+  const getRes = await fetch(`${readApp.url}/api/agent/products/7`, options('GET'));
+  assert.equal(getRes.status, 200);
+  const getBody = await getRes.json();
+  assert.equal(getBody.product.cost_price, undefined);
+  assert.equal(getBody.product.price, '100.00');
+  assert.equal(getBody.product.member_price, '90.00'); // 會員售價（非成本）保留
+  assert.equal(getBody.skus[0].cost_price, undefined);
+  assert.equal(getBody.skus[0].cost_price_jpy, undefined);
+  assert.equal(getBody.skus[0].wholesale_price_hkd, undefined);
+  assert.equal(getBody.skus[0].price, '100.00');
+
+  // 2) PATCH product 回應同樣剝走成本。
+  const productFixture = createFixture();
+  const productApp = await makeApp(productFixture); t.after(productApp.close);
+  const productRes = await fetch(`${productApp.url}/api/agent/products/7`, {
+    ...options('PATCH', { price: '105.00' }, credential.secret, timestamp),
+    headers: { ...options('PATCH', { price: '105.00' }, credential.secret, timestamp).headers, 'idempotency-key': 'redaction-product-001' },
+  });
+  assert.equal(productRes.status, 200, await productRes.clone().text());
+  const productBody = await productRes.json();
+  assert.equal(productBody.product.cost_price, undefined);
+  assert.equal(productBody.product.price, '105.00');
+
+  // 3) PATCH sku 回應剝走 cost_price / cost_price_jpy / wholesale_price_hkd。
+  const skuFixture = createFixture();
+  const skuApp = await makeApp(skuFixture); t.after(skuApp.close);
+  const skuRes = await fetch(`${skuApp.url}/api/agent/products/7/skus/8`, {
+    ...options('PATCH', { stock: 12 }, credential.secret, timestamp),
+    headers: { ...options('PATCH', { stock: 12 }, credential.secret, timestamp).headers, 'idempotency-key': 'redaction-sku-001' },
+  });
+  assert.equal(skuRes.status, 200, await skuRes.clone().text());
+  const skuBody = await skuRes.json();
+  assert.equal(skuBody.sku.cost_price, undefined);
+  assert.equal(skuBody.sku.cost_price_jpy, undefined);
+  assert.equal(skuBody.sku.wholesale_price_hkd, undefined);
+  assert.equal(skuBody.sku.price, '100.00');
+});

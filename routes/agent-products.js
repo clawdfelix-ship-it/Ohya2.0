@@ -7,6 +7,7 @@ const {
   validateIdempotencyKey, requestDigest, AgentValidationError,
 } = require('../lib/agentProductValidation');
 const { computeNewStock } = require('../lib/inventory');
+const { redactAgentProductBody } = require('../lib/agentProductRedaction');
 
 const VERSION = `to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version`;
 const PRODUCT_COLUMNS = `id, name, name_zh_hk, slug, description, description_zh_hk,
@@ -98,7 +99,8 @@ module.exports = function registerAgentProducts(app, pool, options = {}) {
       const skus = await pool.query(`SELECT ${SKU_COLUMNS} FROM product_skus WHERE product_id = $1 ORDER BY id`, [id]);
       res.setHeader('ETag', `"${product.version}"`);
       res.setHeader('Cache-Control', 'private, no-store');
-      return res.json({ product, skus: skus.rows, version: product.version });
+      // Felix 2026-12-10 #4：成本／批發價只保留係網站（DB），唔經 agent API 輸出。
+      return res.json(redactAgentProductBody({ product, skus: skus.rows, version: product.version }));
     } catch (error) { return errorResponse(res, error); }
   });
 
@@ -113,7 +115,8 @@ module.exports = function registerAgentProducts(app, pool, options = {}) {
         credential: req.agentCredential, id, patch, expectedVersion, key, hash, skuId: null,
       });
       if (outcome.replay) res.setHeader('Idempotent-Replay', 'true');
-      return res.status(outcome.status).json(outcome.body);
+      // #4：輸出邊界統一剝走成本／批發價（連 idempotency replay 舊 body 都受保護）。
+      return res.status(outcome.status).json(redactAgentProductBody(outcome.body));
     } catch (error) { return errorResponse(res, error); }
   });
 
@@ -129,7 +132,8 @@ module.exports = function registerAgentProducts(app, pool, options = {}) {
         credential: req.agentCredential, id, skuId, patch, expectedVersion, key, hash,
       });
       if (outcome.replay) res.setHeader('Idempotent-Replay', 'true');
-      return res.status(outcome.status).json(outcome.body);
+      // #4：輸出邊界統一剝走成本／批發價（連 idempotency replay 舊 body 都受保護）。
+      return res.status(outcome.status).json(redactAgentProductBody(outcome.body));
     } catch (error) { return errorResponse(res, error); }
   });
 };
