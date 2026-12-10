@@ -75,22 +75,29 @@
 
         <%# 積分兌換（登入用戶先有） %>
         <% if (user && pointsCfg && pointsCfg.enabled && pointsBalance > 0) { %>
-        <div class="rounded-xl border border-gold/30 bg-wine/10 p-3" id="points-redeem-box">
-          <label class="flex items-start gap-2">
-            <input type="checkbox" id="use-points-toggle" class="mt-0.5">
-            <span class="flex-1">
-              <span class="block text-sm font-bold text-gold-light">使用積分即時扣錢</span>
-              <span class="block text-xs text-gray-400">你有 <b id="user-points-avail"><%= pointsBalance %></b> 分，每 <%= pointsCfg.redeemHkd %> 分 = HK$1；最低兌換 <%= pointsCfg.minRedeem %> 分</span>
-            </span>
-          </label>
-          <div id="points-redeem-detail" class="mt-2 hidden">
-            <div class="flex items-center gap-2">
-              <input type="number" id="points-redeem-input" min="<%= pointsCfg.minRedeem %>" step="<%= pointsCfg.redeemHkd %>" max="<%= pointsBalance %>" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 px-3 py-2 text-sm" placeholder="要兌換嘅分數">
-              <button type="button" id="points-redeem-max" class="shrink-0 rounded-lg bg-ink-700 px-3 py-2 text-xs font-bold text-gold-light">用最多</button>
-            </div>
-            <div id="points-redeem-preview" class="mt-1 text-xs text-gray-400"></div>
+          <% if (typeof couponPct !== 'undefined' && couponPct > 0) { %>
+          <%# 優惠優先：有 5% 會員優惠就唔准同時用積分 %>
+          <div class="rounded-xl border border-gold/30 bg-wine/10 p-3 text-xs text-gray-400">
+            會員優惠（<%= couponPct %>%）已啟用，不可同時使用積分兌換。
           </div>
-        </div>
+          <% } else { %>
+          <div class="rounded-xl border border-gold/30 bg-wine/10 p-3" id="points-redeem-box">
+            <label class="flex items-start gap-2">
+              <input type="checkbox" id="use-points-toggle" class="mt-0.5">
+              <span class="flex-1">
+                <span class="block text-sm font-bold text-gold-light">使用積分即時扣錢</span>
+                <span class="block text-xs text-gray-400">你有 <b id="user-points-avail"><%= pointsBalance %></b> 分，每 <%= pointsCfg.redeemHkd %> 分 = HK$1；最低兌換 <%= pointsCfg.minRedeem %> 分</span>
+              </span>
+            </label>
+            <div id="points-redeem-detail" class="mt-2 hidden">
+              <div class="flex items-center gap-2">
+                <input type="number" id="points-redeem-input" min="<%= pointsCfg.minRedeem %>" step="<%= pointsCfg.redeemHkd %>" max="<%= pointsBalance %>" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 px-3 py-2 text-sm" placeholder="要兌換嘅分數">
+                <button type="button" id="points-redeem-max" class="shrink-0 rounded-lg bg-ink-700 px-3 py-2 text-xs font-bold text-gold-light">用最多</button>
+              </div>
+              <div id="points-redeem-preview" class="mt-1 text-xs text-gray-400"></div>
+            </div>
+          </div>
+          <% } %>
         <% } %>
 
         <div class="flex justify-between" id="discount-row" style="display:none">
@@ -242,8 +249,8 @@
     function refreshTotals() {
       const couponRow = document.getElementById('coupon-row');
       const couponPrice = document.getElementById('coupon-price');
-      // 會員優惠與積分兌換不疊加：有用積分就唔套優惠
-      couponDiscount = (COUPON_PCT > 0 && appliedRedeemPts <= 0 && subtotalCents > 0)
+      // 會員優惠優先：有 5% 優惠就直接套用（優惠客戶前台已隱藏積分兌換，appliedRedeemPts 恆為 0）
+      couponDiscount = (COUPON_PCT > 0 && subtotalCents > 0)
         ? Math.round((subtotalCents / 100) * COUPON_PCT / 100 * 10) / 10 * 100
         : 0;
       if (couponRow) {

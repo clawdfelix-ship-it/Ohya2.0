@@ -85,9 +85,14 @@ function layout(title, bodyHtml, bodyText) {
   };
 }
 
-/** Build the customer confirmation message; returns null when no recipient. */
+/**
+ * Build the customer confirmation message; returns null when no recipient.
+ * 收件人：order.contact_email（聯絡電郵）優先，否則用帳戶電郵 order.email，
+ * 同 PDF 發票一致；兩者皆無 → 回 null（呼叫方唔會入隊）。
+ */
 function buildOrderConfirmation(order, items) {
-  if (!order.email) return null;
+  const to = String(order.contact_email || order.email || '').trim();
+  if (!to) return null;
 
   const pickup = parsePickup(order);
 
@@ -140,7 +145,7 @@ function buildOrderConfirmation(order, items) {
 
   const tpl = layout(`訂單確認｜${order.order_number}`, bodyHtml, bodyText);
   return {
-    to: order.email,
+    to,
     subject: `【Ohya】訂單確認 ${order.order_number}`,
     html: tpl.html,
     text: tpl.text,

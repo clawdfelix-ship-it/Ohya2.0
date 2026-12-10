@@ -147,17 +147,19 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       const subtotalMoney = Number(subtotal.toFixed(1));
 
       // 指定客戶優惠：寫死電郵 cs@18funstore.com，享商品小計 5% 折扣。
-      // 設計：按商品小計計、與積分兌換不疊加、記入 coupon_discount 獨立欄位。
+      // 設計：按商品小計計、與積分兌換互斥（優惠優先：有優惠就無得用積分）、記入 coupon_discount 獨立欄位。
       const COUPON_EMAIL = 'cs@18funstore.com';
       const COUPON_PCT = 5;
       const userRow = await client.query('SELECT email FROM users WHERE id = $1', [userId]);
       const userEmail = (userRow.rows[0] && userRow.rows[0].email) || null;
+      const isCouponUser = !!userEmail && userEmail.trim().toLowerCase() === COUPON_EMAIL;
 
       // ---- 積分兌換：伺服器權威驗證（唔信前台） ----
+      // 優惠優先：優惠客戶唔准用積分（前台已隱藏積分選項，呢度再擋一次）
       let pointsDiscount = 0;
       let appliedRedeem = 0;
       let pointsCfg = null;
-      if (usePoints) {
+      if (usePoints && !isCouponUser) {
         const pointsService = require('../lib/pointsService');
         // 重用已 checkout 嘅 client，唔好喺 transaction 內再向 pool 借連線
         // （getPool max=1，會耗盡連線池直至 timeout → HTTP 500）
@@ -196,9 +198,9 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         }
       }
 
-      // 5% 優惠券：與積分兌換不疊加（用戶有兌換積分就唔套優惠）
+      // 5% 優惠券：優惠優先，套用時積分已停用，故直接按商品小計計 5%
       let couponDiscount = 0;
-      if (!usePoints && userEmail && userEmail.trim().toLowerCase() === COUPON_EMAIL) {
+      if (isCouponUser) {
         couponDiscount = Number((subtotalMoney * COUPON_PCT / 100).toFixed(1));
       }
 
