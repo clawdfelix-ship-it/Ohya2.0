@@ -430,6 +430,7 @@ app.get('/test/health', (req, res) => {
 // Import routes - wrap in try/catch to show errors clearly
 try {
   require('./routes/adminPages')(app, pool);
+  require('./routes/admin-agent-credentials')(app, pool);
   require('./routes/auth')(app, pool, requireAdmin, requireAuth, bcrypt);
   require('./routes/admin')(app, pool, requireAdmin, upload);
   require('./routes/categories')(app, pool, requireAdmin);
