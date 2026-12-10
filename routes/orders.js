@@ -529,7 +529,7 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
           fontDiag = { path: FONT_PATH, exists: require('fs').existsSync(FONT_PATH) };
         } catch (_) { /* ignore */ }
         res.status(500).json({
-          error: '輸出 PDF INVOICE 失敗，請稍後再試',
+          error: `輸出 PDF INVOICE 失敗（診斷）：${err && (err.message || String(err))}${err && err.code ? ` [${err.code}]` : ''}｜font=${fontDiag ? (fontDiag.exists ? 'ok' : 'MISSING:' + fontDiag.path) : 'n/a'}`,
           detail: err && (err.message || String(err)),
           code: err && err.code,
           fontDiag,
