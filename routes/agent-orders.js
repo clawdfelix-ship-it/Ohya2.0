@@ -169,6 +169,54 @@ async function createOrder(pool, { credential, input, key, hash }) {
   } finally { client.release(); }
 }
 
+async function cancelOrder(pool, { credential, id, key }) {
+  const client = await pool.connect();
+  const hash = requestDigest({ action: 'cancel', orderId: id });
+  let replayLookup = false;
+  try {
+    await client.query('BEGIN');
+    const previous = await findReplay(client, { credential, key, hash });
+    if (previous) { await client.query('COMMIT'); return previous; }
+
+    const existing = await client.query('SELECT id FROM orders WHERE id = $1', [id]);
+    if (!existing.rows[0]) {
+      await client.query('COMMIT');
+      return { status: 404, body: { error: 'Order not found', code: 'ORDER_NOT_FOUND' } };
+    }
+
+    const { createOrderService } = require('../utils/orderService');
+    const service = createOrderService(client);
+    let status;
+    try {
+      status = await service.cancelOrder(id, { processedBy: null, note: `agent_credential:${credential.id}` });
+    } catch (error) {
+      if (error.code === 'INVALID_ORDER_TRANSITION') {
+        await client.query('ROLLBACK');
+        return { status: 422, body: { error: 'Order cannot be cancelled', code: 'INVALID_ORDER_TRANSITION' } };
+      }
+      if (error.code === 'ORDER_NOT_FOUND') {
+        await client.query('ROLLBACK');
+        return { status: 404, body: { error: 'Order not found', code: 'ORDER_NOT_FOUND' } };
+      }
+      throw error;
+    }
+
+    const body = { success: true, order_id: id, status };
+    await client.query(
+      `INSERT INTO agent_audit_idempotency (credential_id, idempotency_key, request_hash, response_status, response_body)
+       VALUES ($1,$2,$3,200,$4::jsonb)`,
+      [credential.id, key, hash, JSON.stringify(body)]
+    );
+    await client.query('COMMIT');
+    return { status: 200, body };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (error.code === '23505' && error.constraint === 'agent_audit_idempotency_pkey') replayLookup = true;
+    if (replayLookup) return findReplay(pool, { credential, key, hash });
+    throw error;
+  } finally { client.release(); }
+}
+
 module.exports = function registerAgentOrders(app, pool) {
   const requireScope = createAgentCredentialAuth({ pool });
   const writeGuard = agentWriteLimiter();
@@ -208,6 +256,16 @@ module.exports = function registerAgentOrders(app, pool) {
       return res.json({ order: order.rows[0], items: items.rows });
     } catch (error) { return errorResponse(res, error); }
   });
+
+  app.post('/api/agent/orders/:id/cancel', requireScope('orders:write'), writeGuard, async (req, res) => {
+    try {
+      const id = positiveOrderId(req.params.id);
+      const key = validateIdempotencyKey(req.get('idempotency-key'));
+      const outcome = await cancelOrder(pool, { credential: req.agentCredential, id, key });
+      if (outcome.replay) res.setHeader('Idempotent-Replay', 'true');
+      return res.status(outcome.status).json(outcome.body);
+    } catch (error) { return errorResponse(res, error); }
+  });
 };
 
-module.exports._private = { createOrder, positiveOrderId };
+module.exports._private = { createOrder, cancelOrder, positiveOrderId };

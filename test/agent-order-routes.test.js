@@ -307,3 +307,55 @@ test('GET 缺 scope 回 403', async (t) => {
   const res = await fetch(`${local.url}/api/agent/orders/101`, { headers: { authorization: `Bearer ${credential.secret}` } });
   assert.equal(res.status, 403);
 });
+
+test('取消未出貨訂單成功', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const created = await createOne(local, 'key-cancel-01');
+  const res = await fetch(`${local.url}/api/agent/orders/${created.order_id}/cancel`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${credential.secret}`, 'idempotency-key': 'key-cancel-02' },
+  });
+  assert.equal(res.status, 200, await res.clone().text());
+  const out = await res.json();
+  assert.equal(out.success, true);
+  assert.equal(out.status, 'cancelled');
+  assert.equal(fixture.state.orders[0].status, 'cancelled');
+});
+
+test('取消已出貨訂單回 422', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const created = await createOne(local, 'key-cancel-03');
+  // 用 'shipping'：orderStateMachine.fromLegacyRow 會映射成已出貨（'shipped' 唔會被識別）。
+  fixture.state.orders[0].status = 'shipping';
+  const res = await fetch(`${local.url}/api/agent/orders/${created.order_id}/cancel`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${credential.secret}`, 'idempotency-key': 'key-cancel-04' },
+  });
+  assert.equal(res.status, 422);
+  assert.equal((await res.json()).code, 'INVALID_ORDER_TRANSITION');
+});
+
+test('取消唔存在訂單回 404', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const res = await fetch(`${local.url}/api/agent/orders/999/cancel`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${credential.secret}`, 'idempotency-key': 'key-cancel-05' },
+  });
+  assert.equal(res.status, 404);
+  assert.equal((await res.json()).code, 'ORDER_NOT_FOUND');
+});
+
+test('取消缺 Idempotency-Key 回 400', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const created = await createOne(local, 'key-cancel-06');
+  const res = await fetch(`${local.url}/api/agent/orders/${created.order_id}/cancel`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${credential.secret}` },
+  });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).code, 'IDEMPOTENCY_KEY_REQUIRED');
+});
