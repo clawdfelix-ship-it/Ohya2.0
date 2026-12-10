@@ -98,6 +98,11 @@
           <span class="font-bold text-green-400" id="discount-price">-HK$0</span>
         </div>
 
+        <div class="flex justify-between" id="coupon-row" style="display:none">
+          <span class="text-gray-400">會員優惠（<%= couponPct %>%）</span>
+          <span class="font-bold text-green-400" id="coupon-price">-HK$0</span>
+        </div>
+
         <div class="flex justify-between gap-3">
           <span class="text-gray-400">運費</span>
           <span class="text-right font-bold text-orange-600">
@@ -228,6 +233,28 @@
     let pointsDiscount = 0;
     let appliedRedeemPts = 0;
 
+    // 指定客戶會員優惠（寫死電郵，後端 render 入 JS）；單位與 cart total 一致：仙
+    const COUPON_PCT = <%- (typeof couponPct !== 'undefined' && couponPct) || 0 %>;
+    let couponDiscount = 0;
+    let subtotalCents = 0;
+
+    // 統一更新總額（小計 − 積分折扣 − 會員優惠）
+    function refreshTotals() {
+      const couponRow = document.getElementById('coupon-row');
+      const couponPrice = document.getElementById('coupon-price');
+      // 會員優惠與積分兌換不疊加：有用積分就唔套優惠
+      couponDiscount = (COUPON_PCT > 0 && appliedRedeemPts <= 0 && subtotalCents > 0)
+        ? Math.round((subtotalCents / 100) * COUPON_PCT / 100 * 10) / 10 * 100
+        : 0;
+      if (couponRow) {
+        couponRow.style.display = couponDiscount > 0 ? 'flex' : 'none';
+        if (couponPrice) couponPrice.textContent = '-HK$' + (couponDiscount / 100).toFixed(1);
+      }
+      const payableCents = subtotalCents - couponDiscount - pointsDiscount * 100;
+      const totalEl = document.getElementById('total-price');
+      if (totalEl) totalEl.textContent = formatPriceValue(payableCents);
+    }
+
     function calcPointsDiscount() {
       const toggle = document.getElementById('use-points-toggle');
       const input = document.getElementById('points-redeem-input');
@@ -235,36 +262,30 @@
       const discRow = document.getElementById('discount-row');
       const discPrice = document.getElementById('discount-price');
 
-      if (!toggle || !toggle.checked) {
-        pointsDiscount = 0; appliedRedeemPts = 0;
-        if (discRow) discRow.style.display = 'none';
-        return;
+      pointsDiscount = 0; appliedRedeemPts = 0;
+
+      if (toggle && toggle.checked && input) {
+        let pts = parseInt(input.value, 10);
+        if (!Number.isInteger(pts) || pts <= 0) {
+          if (preview) preview.textContent = '請輸入要兌換嘅分數';
+        } else {
+          // 對齊 redeemHkd 整數倍
+          pts = Math.floor(pts / POINTS_RATE.redeemHkd) * POINTS_RATE.redeemHkd;
+          const avail = parseInt(document.getElementById('user-points-avail').textContent, 10);
+          if (pts > avail) pts = avail;
+          if (pts < POINTS_RATE.minRedeem) {
+            if (preview) preview.textContent = '最低兌換 ' + POINTS_RATE.minRedeem + ' 分';
+          } else {
+            appliedRedeemPts = pts;
+            pointsDiscount = pts / POINTS_RATE.redeemHkd;
+            if (preview) preview.textContent = pts + ' 分 → 即減 HK$' + pointsDiscount.toFixed(1);
+          }
+        }
       }
 
-      let pts = parseInt(input.value, 10);
-      if (!Number.isInteger(pts) || pts <= 0) {
-        pointsDiscount = 0; appliedRedeemPts = 0;
-        if (preview) preview.textContent = '請輸入要兌換嘅分數';
-        if (discRow) discRow.style.display = 'none';
-        return;
-      }
-      // 對齊 redeemHkd 整數倍
-      pts = Math.floor(pts / POINTS_RATE.redeemHkd) * POINTS_RATE.redeemHkd;
-      const avail = parseInt(document.getElementById('user-points-avail').textContent, 10);
-      if (pts > avail) pts = avail;
-
-      if (pts < POINTS_RATE.minRedeem) {
-        pointsDiscount = 0; appliedRedeemPts = 0;
-        if (preview) preview.textContent = '最低兌換 ' + POINTS_RATE.minRedeem + ' 分';
-        if (discRow) discRow.style.display = 'none';
-        return;
-      }
-
-      appliedRedeemPts = pts;
-      pointsDiscount = pts / POINTS_RATE.redeemHkd;
-      if (preview) preview.textContent = pts + ' 分 → 即減 HK$' + pointsDiscount.toFixed(1);
-      if (discRow) discRow.style.display = 'flex';
-      if (discPrice) discPrice.textContent = '-HK$' + pointsDiscount.toFixed(1);
+      if (discRow) discRow.style.display = pointsDiscount > 0 ? 'flex' : 'none';
+      if (discPrice && pointsDiscount > 0) discPrice.textContent = '-HK$' + pointsDiscount.toFixed(1);
+      refreshTotals();
     }
 
     function bindPointsUI() {
@@ -577,11 +598,10 @@
         `;
       }).join('');
       
-      document.getElementById('total-price').textContent = formatPriceValue(total - pointsDiscount);
+      subtotalCents = total;
       const subtotalEl = document.getElementById('subtotal-price');
       if (subtotalEl) subtotalEl.textContent = formatPriceValue(total);
-      calcPointsDiscount();
-      document.getElementById('total-price').textContent = formatPriceValue(total - pointsDiscount);
+      calcPointsDiscount(); // 連帶 refreshTotals()：計埋積分折扣同會員優惠
       setCartCount(cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0));
     }
     

@@ -1900,16 +1900,20 @@ app.use(async (req, res, next) => {
       paymentInfo: getPaymentInfo(),
       pointsCfg: { enabled: false },
       pointsBalance: 0,
+      couponPct: 0,
     };
     try {
       if (sessUser && connectionString) {
         const pointsService = require('./lib/pointsService');
         const [cfg, u] = await Promise.all([
           pointsService.loadConfig(pool),
-          pool.query('SELECT points FROM users WHERE id=$1', [sessUser]),
+          pool.query('SELECT points, email FROM users WHERE id=$1', [sessUser]),
         ]);
         renderOpts.pointsCfg = cfg;
-        renderOpts.pointsBalance = parseInt(u.rows[0] && u.rows[0].points || 0, 10);
+        const row = u.rows[0] || {};
+        renderOpts.pointsBalance = parseInt(row.points || 0, 10);
+        // 指定客戶 5% 優惠（寫死電郵），前台預覽同後端結帳一致
+        renderOpts.couponPct = String(row.email || '').trim().toLowerCase() === 'cs@18funstore.com' ? 5 : 0;
       }
     } catch (e) {
       console.error('Cart points load failed:', e.message);

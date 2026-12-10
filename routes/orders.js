@@ -146,6 +146,13 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       });
       const subtotalMoney = Number(subtotal.toFixed(1));
 
+      // 指定客戶優惠：寫死電郵 cs@18funstore.com，享商品小計 5% 折扣。
+      // 設計：按商品小計計、與積分兌換不疊加、記入 coupon_discount 獨立欄位。
+      const COUPON_EMAIL = 'cs@18funstore.com';
+      const COUPON_PCT = 5;
+      const userRow = await client.query('SELECT email FROM users WHERE id = $1', [userId]);
+      const userEmail = (userRow.rows[0] && userRow.rows[0].email) || null;
+
       // ---- 積分兌換：伺服器權威驗證（唔信前台） ----
       let pointsDiscount = 0;
       let appliedRedeem = 0;
@@ -189,17 +196,23 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         }
       }
 
-      const totalMoney = Number((subtotalMoney - pointsDiscount).toFixed(1));
+      // 5% 優惠券：與積分兌換不疊加（用戶有兌換積分就唔套優惠）
+      let couponDiscount = 0;
+      if (!usePoints && userEmail && userEmail.trim().toLowerCase() === COUPON_EMAIL) {
+        couponDiscount = Number((subtotalMoney * COUPON_PCT / 100).toFixed(1));
+      }
+
+      const totalMoney = Number((subtotalMoney - pointsDiscount - couponDiscount).toFixed(1));
 
       const orderResult = await client.query(`
         INSERT INTO orders
           (user_id, contact_name, contact_phone, contact_address, note,
            subtotal_amount, shipping_fee, discount_amount, coupon_discount, is_cod, total_amount,
            payment_method_code, payment_status, status)
-        VALUES ($1, $2, $3, $4, $5, $6, 0, $7, 0, true, $8, $9, 'pending', 'pending')
+        VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, true, $9, $10, 'pending', 'pending')
         RETURNING id
       `, [userId, contact_name, contact_phone, contact_address, note || null,
-           subtotalMoney, pointsDiscount, totalMoney, paymentCode]);
+           subtotalMoney, pointsDiscount, couponDiscount, totalMoney, paymentCode]);
 
       const orderId = orderResult.rows[0].id;
 
@@ -239,7 +252,6 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       // 改由定時 worker（cron）補發，保證最終送到。
       try {
         const { buildOrderConfirmation, buildAdminNewOrder } = require('../utils/orderEmails');
-        const userEmailRow = await client.query('SELECT email FROM users WHERE id = $1', [userId]);
         const emailOrder = {
           order_number: orderNumber,
           contact_name: contact_name,
@@ -248,9 +260,10 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
           note: note || null,
           subtotal_amount: subtotalMoney,
           points_discount: pointsDiscount,
+          coupon_discount: couponDiscount,
           total_amount: totalMoney,
           payment_method_code: paymentCode,
-          email: (userEmailRow.rows[0] && userEmailRow.rows[0].email) || null,
+          email: userEmail,
         };
         const emailItems = cartResult.rows.map((r) => ({
           name: r.name, quantity: r.quantity, unit_price: r.price,

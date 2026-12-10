@@ -148,6 +148,11 @@
           <div class="flex justify-between text-gray-400">
             <span>商品小計</span><span class="font-bold text-white"><%= money(order.subtotal_amount) %></span>
           </div>
+          <% if (Number(order.coupon_discount) > 0) { %>
+          <div class="flex justify-between text-gray-400">
+            <span>會員優惠</span><span class="font-bold text-green-400">-<%= money(order.coupon_discount) %></span>
+          </div>
+          <% } %>
           <div class="flex justify-between text-gray-400">
             <span>運費</span>
             <span class="font-bold text-orange-600">到付（貨到時另行支付）</span>

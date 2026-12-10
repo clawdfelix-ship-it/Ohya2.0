@@ -99,6 +99,7 @@ function buildOrderConfirmation(order, items) {
     '訂單項目：',
     renderItemsText(items),
     '',
+    Number(order.coupon_discount) > 0 ? `會員優惠：-${money(order.coupon_discount)}` : '',
     `訂單總額：${money(order.total_amount)}`,
     `付款方式：${paymentLabel(order)}`,
     pickup ? `取貨方式：順豐自取點\n取貨點：${pickup.name}${pickup.code ? `（${pickup.code}）` : ''}\n取貨地址：${pickup.address}` : '取貨方式：順豐到付（上門派送）',
@@ -124,6 +125,7 @@ function buildOrderConfirmation(order, items) {
     </table>
     <table style="width:100%;font-size:14px;margin-bottom:8px;">
       <tr><td style="padding:4px 0;color:#666;">訂單總額</td><td style="padding:4px 0;text-align:right;font-weight:600;">${money(order.total_amount)}</td></tr>
+      ${Number(order.coupon_discount) > 0 ? `<tr><td style="padding:4px 0;color:#666;">會員優惠</td><td style="padding:4px 0;text-align:right;color:#276749;">-${money(order.coupon_discount)}</td></tr>` : ''}
       <tr><td style="padding:4px 0;color:#666;">付款方式</td><td style="padding:4px 0;text-align:right;">${esc(paymentLabel(order))}</td></tr>
     </table>
     ${pickup ? `
@@ -169,6 +171,7 @@ function buildAdminNewOrder(order, items) {
       <tr><td style="padding:3px 0;color:#666;">地址</td><td style="padding:3px 0;">${esc(order.contact_address || '')}</td></tr>
       <tr><td style="padding:3px 0;color:#666;">取貨方式</td><td style="padding:3px 0;">${pickup ? `🏪 順豐自取點 — ${esc(pickup.name)}${pickup.code ? `（${esc(pickup.code)}）` : ''}` : '順豐到付（上門派送）'}</td></tr>
       <tr><td style="padding:3px 0;color:#666;">總額</td><td style="padding:3px 0;"><strong>${money(order.total_amount)}</strong></td></tr>
+      ${Number(order.coupon_discount) > 0 ? `<tr><td style="padding:3px 0;color:#666;">會員優惠</td><td style="padding:3px 0;color:#276749;">-${money(order.coupon_discount)}</td></tr>` : ''}
       <tr><td style="padding:3px 0;color:#666;">付款</td><td style="padding:3px 0;">${esc(order.payment_method_code)}</td></tr>
     </table>
     <table style="width:100%;border-collapse:collapse;font-size:14px;">${renderItemsHtml(items)}</table>
