@@ -60,6 +60,9 @@ test('單張訂單產生有效 PDF', async () => {
   assert.ok(buf.length > 1000, `PDF 太小：${buf.length} bytes`);
   // PDF magic header
   assert.equal(buf.slice(0, 4).toString('latin1'), '%PDF');
+  // 單張訂單必須只有 1 頁（曾經頁尾 y 超出下邊界，觸發 PDFKit 自動分頁多出空白頁）
+  const pageCount = (buf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+  assert.equal(pageCount, 1, `單張訂單應該只有 1 頁，得 ${pageCount} 頁`);
 });
 
 test('批量多張訂單合併成一份 PDF（每張一頁）', async () => {

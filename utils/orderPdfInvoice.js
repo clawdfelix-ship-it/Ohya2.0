@@ -266,8 +266,10 @@ function drawInvoicePage(doc, order, items, store, pageInfo) {
     .text(money(total), left + labelW, ry, { width: valW - 4, align: 'right' });
 
   // ---- 頁尾 ----
+  // y 一定要預留足以容納一行嘅空間，否則文字高度會超出下邊界（maxY），
+  // PDFKit 會自動 continueOnNewPage 憑空多出空白頁。
   doc.font(font).fontSize(8).fillColor(INK_SOFT);
-  const footerY = doc.page.height - doc.page.margins.bottom - 8;
+  const footerY = doc.page.height - doc.page.margins.bottom - 18;
   doc.text(
     `${store.shipping.originNote}｜${store.shipping.localCarrier}${store.shipping.freightCollect ? '（運費到付）' : ''}`,
     left, footerY, { width, align: 'left' }
