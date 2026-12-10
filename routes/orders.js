@@ -5,6 +5,8 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
   const { createOrderService } = require('../utils/orderService');
   const { buildOrderWorkbook, safeOrderFilename } = require('../utils/orderExcelExport');
   const { buildOrderExportQuery } = require('../lib/orderExportQuery');
+  const { buildOrderInvoicePdf, safeInvoiceFilename } = require('../utils/orderPdfInvoice');
+  const { storeInfo } = require('../utils/storeInfo');
 
   // 入數證明：memory storage，只收圖片，上限 8MB
   const proofUpload = multer({
@@ -465,6 +467,66 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
 
   app.get('/api/admin/orders/export.xlsx', requirePermission('orders:read'), (req, res) => exportOrders(req, res));
   app.get('/api/admin/orders/:id/export.xlsx', requirePermission('orders:read'), (req, res) => exportOrders(req, res, req.params.id));
+
+  // Admin: PDF INVOICE（單張 / 已選多張合併成一份 PDF）
+  async function exportOrderInvoices(req, res, singleOrderId) {
+    try {
+      let orderIds;
+      if (singleOrderId !== undefined) {
+        const id = Number(singleOrderId);
+        if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: '訂單 ID 唔正確' });
+        orderIds = [id];
+      } else {
+        try {
+          orderIds = buildOrderExportQuery(req.query.ids).ids;
+        } catch (error) {
+          return res.status(error.status || 400).json({ error: error.message });
+        }
+      }
+
+      const orders = (await pool.query(`
+        SELECT o.*, u.username
+        FROM orders o
+        LEFT JOIN users u ON o.user_id = u.id
+        WHERE o.id = ANY($1::int[])
+        ORDER BY o.created_at DESC, o.id DESC
+      `, [orderIds])).rows;
+      if (singleOrderId !== undefined && !orders.length) return res.status(404).json({ error: '訂單不存在' });
+      if (!orders.length) return res.status(404).json({ error: '搵唔到所選訂單，請刷新後再試' });
+
+      const items = (await pool.query(`
+        SELECT oi.*,
+               COALESCE(NULLIF(oi.product_name, ''), p.name) AS product_name,
+               COALESCE(oi.subtotal, oi.quantity * oi.unit_price) AS subtotal
+        FROM order_items oi
+        LEFT JOIN products p ON p.id = oi.product_id
+        WHERE oi.order_id = ANY($1::int[])
+        ORDER BY oi.order_id, oi.id
+      `, [orderIds])).rows;
+
+      const itemsByOrder = new Map();
+      for (const item of items) {
+        const id = Number(item.order_id);
+        if (!itemsByOrder.has(id)) itemsByOrder.set(id, []);
+        itemsByOrder.get(id).push(item);
+      }
+
+      const buffer = await buildOrderInvoicePdf(orders, itemsByOrder, storeInfo);
+      const filename = safeInvoiceFilename(orders);
+      res.status(200);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    } catch (err) {
+      console.error('Admin order PDF invoice error:', err);
+      if (!res.headersSent) res.status(500).json({ error: '輸出 PDF INVOICE 失敗，請稍後再試' });
+    }
+  }
+
+  app.get('/api/admin/orders/export.pdf', requirePermission('orders:read'), (req, res) => exportOrderInvoices(req, res));
+  app.get('/api/admin/orders/:id/export.pdf', requirePermission('orders:read'), (req, res) => exportOrderInvoices(req, res, req.params.id));
 
   // Admin: Get all orders
   app.get('/api/admin/orders', requirePermission('orders:read'), async (req, res) => {

@@ -6,6 +6,7 @@
     status: $('#orders-status'),
     refresh: $('#orders-refresh'),
     export: $('#orders-export'),
+    exportPdf: $('#orders-export-pdf'),
     bulkShipany: $('#orders-bulk-shipany'),
     selectAll: $('#orders-select-all'),
     bulkResult: $('#orders-bulk-result'),
@@ -47,6 +48,33 @@
     const x = Number(n);
     if (Number.isNaN(x)) return String(n);
     return 'HK$ ' + x.toFixed(2);
+  }
+
+  async function downloadOrderPdf(path, button) {
+    const originalText = button.textContent;
+    button.disabled = true;
+    button.textContent = '正在輸出 PDF…';
+    setError('');
+    let downloadUrl = null;
+    try {
+      const { blob, response } = await adminApiRequest(path, { responseType: 'blob' });
+      const disposition = response.headers.get('content-disposition') || '';
+      const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'invoice.pdf';
+      downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showSuccess(document.getElementById('orders-toolbar') || els.tbody.parentNode, 'PDF INVOICE 已輸出');
+    } catch (error) {
+      setError(error.message || '輸出 PDF INVOICE 失敗，請稍後再試');
+    } finally {
+      if (downloadUrl) setTimeout(() => URL.revokeObjectURL(downloadUrl), 10000);
+      button.disabled = false;
+      button.textContent = originalText;
+    }
   }
 
   async function downloadOrderExcel(path, button) {
@@ -180,6 +208,10 @@
     if (els.export) {
       els.export.disabled = !hasSelection;
       els.export.textContent = hasSelection ? `匯出已選 ${selectedIds.size} 張訂單 Excel` : '匯出已選訂單 Excel';
+    }
+    if (els.exportPdf) {
+      els.exportPdf.disabled = !hasSelection;
+      els.exportPdf.textContent = hasSelection ? `輸出已選 ${selectedIds.size} 張訂單 PDF INVOICE` : '輸出已選訂單 PDF INVOICE';
     }
   }
 
@@ -621,8 +653,8 @@
       el('div', { class: 'font-bold', text: `訂單 #${order.id}` }),
       pickupBanner,
       el('button', {
-        class: 'admin-btn-secondary', type: 'button', text: '一鍵匯出 Excel',
-        onclick: (event) => downloadOrderExcel(`/api/admin/orders/${encodeURIComponent(order.id)}/export.xlsx`, event.currentTarget),
+        class: 'admin-btn-secondary', type: 'button', text: '一鍵輸出 PDF INVOICE',
+        onclick: (event) => downloadOrderPdf(`/api/admin/orders/${encodeURIComponent(order.id)}/export.pdf`, event.currentTarget),
       }),
       timelineBox,
       el('div', { text: `客戶：${order.username || ''} ${order.contact ? '(' + order.contact + ')' : ''}` }),
@@ -695,6 +727,18 @@
       const params = new URLSearchParams();
       for (const id of ids) params.append('ids', String(id));
       downloadOrderExcel('/api/admin/orders/export.xlsx?' + params.toString(), els.export);
+    });
+  }
+  if (els.exportPdf) {
+    els.exportPdf.addEventListener('click', () => {
+      const ids = Array.from(selectedIds).filter(id => Number.isInteger(id) && id > 0);
+      if (!ids.length) {
+        setError('請先勾選要輸出嘅訂單');
+        return;
+      }
+      const params = new URLSearchParams();
+      for (const id of ids) params.append('ids', String(id));
+      downloadOrderPdf('/api/admin/orders/export.pdf?' + params.toString(), els.exportPdf);
     });
   }
   els.q.addEventListener('keydown', (ev) => {
