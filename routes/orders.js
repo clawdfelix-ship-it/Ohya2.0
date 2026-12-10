@@ -304,7 +304,8 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
           const paymeClient = require('../utils/paymeClient');
           const paymeService = require('../utils/paymeService');
           if (paymeClient.isConfigured()) {
-            await paymeService.createOrRefreshPaymentRequest(pool, {
+            // 用返已經揸住嘅 client（pool max=1，唔可以再向 pool 借連線）。
+            await paymeService.createOrRefreshPaymentRequest(client, {
               id: orderId, order_number: orderNumber, total_amount: totalMoney,
             }, { baseUrl: paymeService.getBaseUrl() });
           }
