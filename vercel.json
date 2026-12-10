@@ -6,6 +6,9 @@
       "src": "api/index.js",
       "use": "@vercel/node",
       "config": {
+        "includeFiles": [
+          "node_modules/pdfkit/js/standard-fonts/**"
+        ],
         "excludeFiles": [
           "public/**",
           "node_modules/exceljs/dist/**",
