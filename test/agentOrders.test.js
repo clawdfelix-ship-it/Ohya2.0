@@ -95,12 +95,12 @@ test('未知欄位 → UNKNOWN_FIELDS', () => {
   assert.deepEqual(error.fields, ['hack']);
 });
 
-test('item 有未知欄位 → UNKNOWN_FIELDS（唔准傳價）', () => {
+test('item 有未知欄位 → UNKNOWN_FIELDS（唔准傳折扣之類）', () => {
   const error = expectError(
-    () => validateCreateOrder({ ...validBody, items: [{ product_id: 1, quantity: 1, unit_price: 0.01 }] }),
+    () => validateCreateOrder({ ...validBody, items: [{ product_id: 1, quantity: 1, discount: 0.01 }] }),
     'UNKNOWN_FIELDS'
   );
-  assert.ok(error.fields.includes('unit_price'));
+  assert.ok(error.fields.includes('discount'));
 });
 
 test('重複 product_id → DUPLICATE_ITEM', () => {
@@ -163,6 +163,49 @@ test('parseOrderNumber 只收 OHYA-YYMMDD-NNNNNN', () => {
 test('agent-orders 路由已註冊落 app.js', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   assert.match(app, /require\('\.\/routes\/agent-orders'\)\(app, pool\)/);
+});
+
+// ---------------------------------------------------------------------
+// unit_prices（指定單價，只限受信任憑證）
+// ---------------------------------------------------------------------
+test('unit_prices 校驗：product_id → 單價 map', () => {
+  const out = validateCreateOrder({ ...validBody, unit_prices: { 123: 46.5, 456: 29 } });
+  assert.deepEqual(out.unit_prices, { '123': 46.5, '456': 29 });
+});
+
+test('unit_prices 唔傳就冇呢個欄位', () => {
+  const out = validateCreateOrder(validBody);
+  assert.equal(out.unit_prices, undefined);
+});
+
+test('unit_prices 單價必須係正數', () => {
+  for (const bad of [0, -1, 'abc', null]) {
+    expectError(() => validateCreateOrder({ ...validBody, unit_prices: { 123: bad } }), 'VALIDATION_ERROR');
+  }
+});
+
+test('unit_prices key 必須係正整數 product_id', () => {
+  expectError(() => validateCreateOrder({ ...validBody, unit_prices: { abc: 10 } }), 'INVALID_ID');
+});
+
+test('unit_prices 必須係 object（唔係 array）', () => {
+  expectError(() => validateCreateOrder({ ...validBody, unit_prices: [1, 2] }), 'VALIDATION_ERROR');
+});
+
+test('item 內可以帶 unit_price（會被忽略，由 unit_prices map 為準）', () => {
+  const out = validateCreateOrder({ ...validBody, items: [{ product_id: 123, quantity: 2, unit_price: 99 }] });
+  assert.equal(out.items[0].quantity, 2);
+});
+
+test('route 有檢查 can_override_price 權限', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'agent-orders.js'), 'utf8');
+  assert.match(src, /canOverridePrice/);
+  assert.match(src, /PRICE_OVERRIDE_FORBIDDEN/);
+});
+
+test('agent_credentials 有 can_override_price 欄位', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'migrations', '2026-12-10-agent-credential-price-override.sql'), 'utf8');
+  assert.match(src, /can_override_price/);
 });
 
 test('agent-orders 檔案存在同有齊 4 個 endpoint', () => {
