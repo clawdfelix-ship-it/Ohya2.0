@@ -252,3 +252,58 @@ test('同 Key 但 body 唔同回 409', async (t) => {
   assert.equal(conflict.status, 409);
   assert.equal((await conflict.json()).code, 'IDEMPOTENCY_CONFLICT');
 });
+
+async function createOne(local, key = 'key-get-0001') {
+  const res = await fetch(`${local.url}/api/agent/orders`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${credential.secret}`, 'content-type': 'application/json', 'idempotency-key': key },
+    body: JSON.stringify(body({ customer_email: 'buyer@example.com' })),
+  });
+  return res.json();
+}
+
+test('GET 單張訂單回 order + items', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const created = await createOne(local);
+  const res = await fetch(`${local.url}/api/agent/orders/${created.order_id}`, { headers: { authorization: `Bearer ${credential.secret}` } });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'private, no-store');
+  const out = await res.json();
+  assert.equal(out.order.order_number, created.order_number);
+  assert.equal(out.items.length, 1);
+  assert.equal(out.items[0].unit_price, 100);
+});
+
+test('GET 查唔到回 404', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const res = await fetch(`${local.url}/api/agent/orders/999`, { headers: { authorization: `Bearer ${credential.secret}` } });
+  assert.equal(res.status, 404);
+  assert.equal((await res.json()).code, 'ORDER_NOT_FOUND');
+});
+
+test('GET 用 order_number 反查', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const created = await createOne(local, 'key-get-0002');
+  const res = await fetch(`${local.url}/api/agent/orders?order_number=${encodeURIComponent(created.order_number)}`, { headers: { authorization: `Bearer ${credential.secret}` } });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).order.id, created.order_id);
+});
+
+test('GET order_number 格式錯回 422', async (t) => {
+  const fixture = createFixture();
+  const local = await makeApp(fixture); t.after(local.close);
+  const res = await fetch(`${local.url}/api/agent/orders?order_number=ABC`, { headers: { authorization: `Bearer ${credential.secret}` } });
+  assert.equal(res.status, 422);
+  assert.equal((await res.json()).code, 'INVALID_ORDER_NUMBER');
+});
+
+test('GET 缺 scope 回 403', async (t) => {
+  const fixture = createFixture();
+  fixture.state.credential.scopes = ['orders:write'];
+  const local = await makeApp(fixture); t.after(local.close);
+  const res = await fetch(`${local.url}/api/agent/orders/101`, { headers: { authorization: `Bearer ${credential.secret}` } });
+  assert.equal(res.status, 403);
+});

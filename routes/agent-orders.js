@@ -183,6 +183,31 @@ module.exports = function registerAgentOrders(app, pool) {
       return res.status(outcome.status).json(outcome.body);
     } catch (error) { return errorResponse(res, error); }
   });
+
+  app.get('/api/agent/orders', requireScope('orders:read'), async (req, res) => {
+    try {
+      const orderNumber = typeof req.query.order_number === 'string' ? req.query.order_number.trim() : '';
+      if (!/^OHYA-\d{6}-\d{6}$/.test(orderNumber)) {
+        throw new AgentValidationError(422, 'INVALID_ORDER_NUMBER', 'order_number is required and must match OHYA-YYMMDD-000000');
+      }
+      const order = await pool.query(`SELECT ${ORDER_COLUMNS} FROM orders WHERE order_number = $1`, [orderNumber]);
+      if (!order.rows[0]) return res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+      const items = await pool.query(`SELECT ${ORDER_ITEM_COLUMNS} FROM order_items WHERE order_id = $1 ORDER BY id`, [order.rows[0].id]);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ order: order.rows[0], items: items.rows });
+    } catch (error) { return errorResponse(res, error); }
+  });
+
+  app.get('/api/agent/orders/:id', requireScope('orders:read'), async (req, res) => {
+    try {
+      const id = positiveOrderId(req.params.id);
+      const order = await pool.query(`SELECT ${ORDER_COLUMNS} FROM orders WHERE id = $1`, [id]);
+      if (!order.rows[0]) return res.status(404).json({ error: 'Order not found', code: 'ORDER_NOT_FOUND' });
+      const items = await pool.query(`SELECT ${ORDER_ITEM_COLUMNS} FROM order_items WHERE order_id = $1 ORDER BY id`, [id]);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.json({ order: order.rows[0], items: items.rows });
+    } catch (error) { return errorResponse(res, error); }
+  });
 };
 
 module.exports._private = { createOrder, positiveOrderId };
