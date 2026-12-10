@@ -65,6 +65,13 @@
               </div>
             <% } %>
 
+            <%# 封面現貨標籤：有庫存先喺大圖右上角顯示。 %>
+            <% if (Number(product.stock) > 0) { %>
+              <div data-pullzoom-fade class="absolute top-4 right-4 z-10">
+                <%- include('partials/product-cover-badge', { inStock: true }) %>
+              </div>
+            <% } %>
+
             <% const gallery = (product && Array.isArray(product.images) && product.images.length) ? product.images : (product.image ? [product.image] : []); %>
             <% if (gallery.length) { %>
               <img id="mz-product-main-image" data-pullzoom-media src="<%= gallery[0] %>" alt="<%= product.name %>" fetchpriority="high" decoding="async" class="h-full w-full rounded-2xl object-contain">
