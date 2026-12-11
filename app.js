@@ -1550,6 +1550,19 @@ app.use(async (req, res, next) => {
         mapDbProductToStorefrontProduct(r, { toProxyUrl: app.locals.toProxyUrl })
       );
 
+      // JAN code（等同 product_skus.barcode）：前台產品頁顯示，方便客人掃碼對貨。
+      const janResult = await pool.query(
+        `SELECT DISTINCT barcode
+           FROM product_skus
+          WHERE product_id = $1 AND is_active = true
+            AND barcode IS NOT NULL AND barcode <> ''
+          ORDER BY barcode`,
+        [id]
+      );
+      product.janCodes = janResult.rows
+        .map((row) => (row && row.barcode != null ? String(row.barcode).trim() : ''))
+        .filter(Boolean);
+
       // B2B / 職員：撈該產品嘅批發價範圍（HKD）同日元成本範圍，傳入畫面。
       // 身份來自 session（login 時由 users.is_b2b / is_admin 寫入）。
       const _seeWholesale = !!(req.session && (req.session.isAdmin || req.session.isB2b));
