@@ -147,6 +147,14 @@
             <%- include('partials/product-fulfilment', { inStock: Number(product.stock) > 0, className: 'rounded-full bg-sky-500/10 px-3 py-1 text-sm' }) %>
           </div>
 
+          <% const janCodes = Array.isArray(product.janCodes) ? product.janCodes.map(code => String(code).trim()).filter(Boolean) : []; %>
+          <% if (janCodes.length) { %>
+          <div class="mb-4 text-sm text-gray-400">
+            <span class="text-gray-500">JAN：</span>
+            <span class="font-mono tracking-wider text-gray-200"><%= janCodes.join('、') %></span>
+          </div>
+          <% } %>
+
           <!-- 購物保障信任列 -->
           <ul class="mb-5 grid grid-cols-2 gap-2 rounded-2xl border border-ink-600 bg-ink-800/60 p-3 text-xs font-medium text-gray-400">
             <li class="flex items-center gap-1.5"><span aria-hidden="true">✅</span>正貨保證</li>
