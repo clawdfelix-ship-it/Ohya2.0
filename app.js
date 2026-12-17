@@ -690,7 +690,22 @@ async function loadStorefrontHomeModules() {
      LIMIT 12`
   );
 
-  return partitionHomeModules(result.rows);
+  // 中央 banner 唔夠內部連結時，隨機由 MZAKKA 圖床抽圖補足（連結仍去自己商品頁）。
+  let centerPool = [];
+  try {
+    const poolResult = await pool.query(
+      `SELECT image_url
+       FROM mzakka_home_modules
+       WHERE is_active = true AND image_url ILIKE '%i.mzakka.com%'
+       ORDER BY RANDOM()
+       LIMIT 6`
+    );
+    centerPool = poolResult.rows.map((row) => row.image_url).filter(Boolean);
+  } catch (_) {
+    centerPool = [];
+  }
+
+  return partitionHomeModules(result.rows, { centerPool });
 }
 
 app.use(async (req, res, next) => {
