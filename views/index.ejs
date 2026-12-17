@@ -39,6 +39,24 @@
           </div>
         </section>
 
+        <!-- 盤點清倉優惠 Banner -->
+        <section class="mz-clearance mb-6 overflow-hidden rounded-3xl border border-gold/40 bg-gradient-to-r from-wine-dark via-wine to-ink-900 p-5 shadow-luxe sm:p-6">
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div class="min-w-0">
+              <p class="inline-flex items-center rounded-full border border-gold/50 bg-black/25 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-gold-light">限時清倉</p>
+              <h2 class="mz-display mt-3 text-2xl font-black leading-tight text-white sm:text-3xl">盤點清倉優惠</h2>
+              <p class="mt-2 text-sm leading-6 text-gray-200">現貨區精選商品 <span class="font-black text-gold-light">額外再 10% 優惠</span>，數量有限，售完即止。</p>
+            </div>
+            <div class="flex shrink-0 items-center gap-3">
+              <span class="hidden rounded-2xl border border-gold/40 bg-black/25 px-4 py-3 text-center sm:block">
+                <span class="block text-2xl font-black leading-none text-gold-light">10%</span>
+                <span class="mt-1 block text-[10px] font-bold uppercase tracking-widest text-gold">OFF</span>
+              </span>
+              <a href="#in-stock-products" class="inline-flex min-h-[48px] w-full items-center justify-center rounded-full bg-gold px-6 text-sm font-black text-ink-950 shadow-glow transition hover:bg-gold-light sm:w-auto">去現貨區掃貨</a>
+            </div>
+          </div>
+        </section>
+
         <% if (centerModules.length) { %>
           <section class="mb-6 grid gap-4 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
             <a href="<%= centerModules[0].href || '/products?page=1' %>" class="group relative overflow-hidden rounded-3xl border border-ink-600 shadow-card">
@@ -79,8 +97,11 @@
         <section id="in-stock-products" class="mb-6 overflow-hidden rounded-3xl border border-emerald-500/30 bg-ink-850 shadow-card">
           <div class="flex items-center justify-between gap-4 border-b border-ink-600 px-5 py-4">
             <div>
-              <h2 class="mz-display text-xl font-black text-white">現貨區</h2>
-              <p class="mt-1 text-sm text-gray-400">有庫存嘅上架產品，即時顯示</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="mz-display text-xl font-black text-white">現貨區</h2>
+                <span class="rounded-full border border-gold/50 bg-wine/20 px-2.5 py-0.5 text-[11px] font-bold text-gold-light">清倉額外 10% OFF</span>
+              </div>
+              <p class="mt-1 text-sm text-gray-400">有庫存嘅上架產品，即時顯示，盤點清倉額外再 10% 優惠</p>
             </div>
             <a href="/products?category=storefront-stock&page=1" class="inline-flex min-h-[44px] shrink-0 items-center text-sm font-semibold text-emerald-300 hover:text-emerald-200">查看全部現貨</a>
           </div>
