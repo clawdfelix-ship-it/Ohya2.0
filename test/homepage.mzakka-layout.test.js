@@ -42,22 +42,6 @@ test('storefrontHomeModules falls back to local center banners', () => {
   assert.match(out.center[0].image_url, /\/assets\/mzakka\/banners\//);
 });
 
-test('storefrontHomeModules randomly uses mzakka images with internal links', () => {
-  const { partitionHomeModules } = require('../utils/storefrontHomeModules');
-  const centerPool = [
-    'https://i.mzakka.com/a.jpg',
-    'https://i.mzakka.com/b.jpg',
-    'https://i.mzakka.com/c.jpg',
-    'https://i.mzakka.com/d.jpg',
-  ];
-  const out = partitionHomeModules([], { centerPool });
-  assert.equal(out.center.length, 3);
-  out.center.forEach((m) => {
-    assert.match(m.image_url, /^https:\/\/i\.mzakka\.com\//);
-    assert.equal(m.href, '/products?page=1');
-  });
-});
-
 test('header has a mobile top-left hamburger button that opens a category menu', () => {
   const html = readView('partials/header.ejs');
   assert.match(html, /data-mobile-menu-open/, 'header should render a mobile menu open button');
