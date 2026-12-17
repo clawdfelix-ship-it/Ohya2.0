@@ -83,10 +83,17 @@
             </div>
             <% } %>
             <div class="flex flex-wrap items-center justify-between gap-2 pt-3 text-sm">
-              <div class="text-gray-400">
-                <%= o.item_qty || o.item_count || 0 %> 件商品
-                <% if (o.payment_method_code) { %>· <%= payLabels[o.payment_method_code] || o.payment_method_code %><% } %>
-                <% if (o.is_cod) { %>· <span class="text-orange-600 font-bold">運費到付</span><% } %>
+              <div class="flex min-w-0 items-center gap-3">
+                <div class="flex h-12 w-12 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg bg-ink-700 text-lg">
+                  <% if (o.first_image_url) { %>
+                    <img src="<%= o.first_image_url %>" alt="" loading="lazy" decoding="async" class="h-full w-full object-contain p-0.5">
+                  <% } else { %>📦<% } %>
+                </div>
+                <div class="text-gray-400">
+                  <%= o.item_qty || o.item_count || 0 %> 件商品
+                  <% if (o.payment_method_code) { %>· <%= payLabels[o.payment_method_code] || o.payment_method_code %><% } %>
+                  <% if (o.is_cod) { %>· <span class="text-orange-600 font-bold">運費到付</span><% } %>
+                </div>
               </div>
               <div class="font-black text-gold"><%= money(o.total_amount) %></div>
             </div>

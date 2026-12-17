@@ -9,6 +9,22 @@
   const round1 = (n) => Math.round(Number(n) * 10) / 10;
   const money = (n) => 'HK$ ' + round1(n).toFixed(1);
 
+  // 細產品縮圖（商品行用；冇圖顯示佔位）
+  function itemThumb(url) {
+    const box = el('div', {
+      class: 'flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded border border-gray-200 bg-gray-50 text-base',
+    });
+    if (url) {
+      box.appendChild(el('img', {
+        src: url, alt: '', loading: 'lazy', decoding: 'async',
+        class: 'h-full w-full object-contain',
+      }));
+    } else {
+      box.textContent = '📦';
+    }
+    return box;
+  }
+
   // 已出貨數量（由 items 上冇直接帶，用 relations/fulfillment；呢度簡化用 cached）
   // 為支援鎖定，後端 items 冇 shipped 欄位，我哋另外 fetch（見 fetchShippedMap）。
 
@@ -103,10 +119,15 @@
         tbody.appendChild(
           el('tr', {}, [
             el('td', { class: 'align-top' }, [
-              el('div', { class: 'font-medium', text: it.product_name || it.name || '' }),
-              locked
-                ? el('div', { class: 'text-xs text-amber-600', text: `已出貨 ${shipped} 件` })
-                : null,
+              el('div', { class: 'flex items-start gap-2' }, [
+                itemThumb(it.image_url),
+                el('div', { class: 'min-w-0' }, [
+                  el('div', { class: 'font-medium', text: it.product_name || it.name || '' }),
+                  locked
+                    ? el('div', { class: 'text-xs text-amber-600', text: `已出貨 ${shipped} 件` })
+                    : null,
+                ]),
+              ]),
             ]),
             el('td', {}, [qtyInput]),
             el('td', {}, [priceInput]),

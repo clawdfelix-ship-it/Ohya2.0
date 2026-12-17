@@ -50,6 +50,22 @@
     return 'HK$ ' + x.toFixed(1);
   }
 
+  // 細產品縮圖（訂單列表用；冇圖顯示佔位）
+  function orderThumb(url) {
+    const box = el('div', {
+      class: 'flex h-10 w-10 items-center justify-center overflow-hidden rounded border border-gray-200 bg-gray-50 text-base',
+    });
+    if (url) {
+      box.appendChild(el('img', {
+        src: url, alt: '', loading: 'lazy', decoding: 'async',
+        class: 'h-full w-full object-contain',
+      }));
+    } else {
+      box.textContent = '📦';
+    }
+    return box;
+  }
+
   async function downloadOrderPdf(path, button) {
     const originalText = button.textContent;
     button.disabled = true;
@@ -378,6 +394,7 @@
       });
       const tr = el('tr', {}, [
         el('td', {}, [checkbox]),
+        el('td', {}, [orderThumb(o.first_image_url)]),
         el('td', { class: 'font-semibold' }, [
           el('button', { class: 'admin-link-btn', text: '#' + id, onclick: () => openOrder(o.id) }),
         ]),

@@ -621,7 +621,11 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       const total = parseInt(countResult.rows[0].total);
 
       const result = await pool.query(`
-        SELECT o.*, u.username
+        SELECT o.*, u.username,
+               (SELECT p.image_url FROM order_items oi
+                  JOIN products p ON p.id = oi.product_id
+                 WHERE oi.order_id = o.id AND p.image_url IS NOT NULL AND p.image_url <> ''
+                 ORDER BY oi.id LIMIT 1) AS first_image_url
         FROM orders o
         LEFT JOIN users u ON o.user_id = u.id
         WHERE ${where}

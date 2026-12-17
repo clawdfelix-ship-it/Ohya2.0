@@ -2120,7 +2120,11 @@ app.use(async (req, res, next) => {
       params.push(perPage, offset);
       const result = await pool.query(`
         SELECT o.*, COUNT(oi.id)::int AS item_count,
-               COALESCE(SUM(oi.quantity), 0)::int AS item_qty
+               COALESCE(SUM(oi.quantity), 0)::int AS item_qty,
+               (SELECT p.image_url FROM order_items oi2
+                  JOIN products p ON p.id = oi2.product_id
+                 WHERE oi2.order_id = o.id AND p.image_url IS NOT NULL AND p.image_url <> ''
+                 ORDER BY oi2.id LIMIT 1) AS first_image_url
         FROM orders o
         LEFT JOIN order_items oi ON oi.order_id = o.id
         ${whereSql.replace('o.user_id', 'o.user_id')}
