@@ -149,7 +149,7 @@
                 <% const _discPct = product.originalPrice && product.originalPrice > product.price
                   ? Math.round((1 - product.price / product.originalPrice) * 100) : 0; %>
                 <% if (_discPct >= 1) { %>
-                  <span class="rounded-full bg-orange-500 px-2 py-1 text-xs font-bold text-white shadow">-<%= _discPct %>%OFF</span>
+                  <span class="rounded-full bg-orange-500 px-2 py-1 text-xs font-bold text-white shadow">-<%= _discPct %>% OFF</span>
                 <% } %>
                 <%- include('partials/product-cover-badge', { inStock: Number(product.stock) > 0 }) %>
               </div>
