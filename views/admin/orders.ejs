@@ -1,5 +1,6 @@
 <div id="admin-orders" class="space-y-3">
   <div class="flex flex-wrap gap-2 items-end">
+    <button id="orders-new" class="admin-btn" type="button">+ 新增訂單</button>
     <label class="flex-1 min-w-[9.5rem] text-sm">
       <div class="mb-1">搜尋（訂單號/收貨人/電話）</div>
       <input id="orders-q" class="admin-input w-full" placeholder="例如：1001 / Chan / 9xxxxxxx" />
@@ -57,7 +58,26 @@
     </div>
   </div>
 
+  <!-- ============ 新增訂單彈窗（人手入單，可自訂單價） ============ -->
+  <div id="new-order-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">
+    <div class="w-full max-w-3xl max-h-[90vh] overflow-auto rounded-xl bg-white shadow-2xl">
+      <div class="sticky top-0 flex items-center justify-between border-b border-gray-200 bg-white px-4 py-3">
+        <div class="font-bold text-lg">新增訂單</div>
+        <button id="new-order-close" type="button" class="text-gray-400 hover:text-gray-700 text-2xl leading-none">&times;</button>
+      </div>
+      <div class="p-4">
+        <div id="new-order-error" class="admin-error hidden" role="alert" aria-live="assertive"></div>
+        <div id="new-order-body"></div>
+      </div>
+      <div class="sticky bottom-0 flex items-center justify-end gap-2 border-t border-gray-200 bg-white px-4 py-3">
+        <button id="new-order-reset" type="button" class="admin-btn-secondary">重設</button>
+        <button id="new-order-submit" type="button" class="admin-btn">建立訂單</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/js/admin/common.js"></script>
   <script src="/js/admin/order-edit.js"></script>
+  <script src="/js/admin/order-new.js"></script>
   <script src="/js/admin/orders.js"></script>
 </div>

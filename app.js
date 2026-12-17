@@ -441,6 +441,7 @@ try {
   require('./routes/cart')(app, pool, requireAuth);
   require('./routes/orders')(app, pool, requireAuth, requireAdmin);
   require('./routes/admin-order-edit')(app, pool);
+  require('./routes/admin-order-create')(app, pool);
   require('./routes/members')(app, pool);
   require('./routes/marketing')(app, pool);
   require('./routes/shipping')(app, pool);

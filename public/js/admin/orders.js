@@ -814,6 +814,9 @@
     els.status.parentNode.insertBefore(seg.root, els.status.nextSibling);
   }
 
+  // 對外：俾「新增訂單」彈窗建立成功後刷新列表
+  window.AdminOrders = { reload: (opts) => loadOrders(opts) };
+
   try {
     upgradeStatusFilter();
     await loadOrders();
