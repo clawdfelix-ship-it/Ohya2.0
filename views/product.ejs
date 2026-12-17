@@ -254,6 +254,112 @@
       </div>
     <% } %>
 
+    <!-- 客戶評價 -->
+    <div id="mz-reviews" class="mt-10 rounded-2xl border border-ink-600 bg-ink-850 p-5">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-xl font-black text-white">客戶評價</h2>
+        <% const _rc = (typeof reviewCount === 'number') ? reviewCount : 0; %>
+        <% const _ra = (typeof reviewAvg === 'number') ? reviewAvg : 0; %>
+        <% if (_rc > 0) { %>
+          <div class="flex items-center gap-2 text-sm">
+            <span class="text-lg text-gold"><%= '★'.repeat(Math.round(_ra)) + '☆'.repeat(5 - Math.round(_ra)) %></span>
+            <span class="font-bold text-white"><%= _ra %></span>
+            <span class="text-gray-400">（<%= _rc %> 條評價）</span>
+          </div>
+        <% } %>
+      </div>
+
+      <!-- 自家產品評價 -->
+      <% if (typeof reviews !== 'undefined' && Array.isArray(reviews) && reviews.length) { %>
+        <div class="space-y-3">
+          <% reviews.forEach((rv) => { %>
+            <% const n = Math.max(0, Math.min(5, Math.round(Number(rv.rating) || 0))); %>
+            <div class="rounded-xl border border-ink-700 bg-ink-800 p-4">
+              <div class="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-gold text-sm"><%= '★'.repeat(n) + '☆'.repeat(5 - n) %></span>
+                  <span class="text-sm font-bold text-gray-200"><%= rv.author || '客戶' %></span>
+                  <% if (rv.is_verified) { %>
+                    <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">已購買</span>
+                  <% } %>
+                </div>
+                <span class="text-xs text-gray-500"><%= rv.created_at ? new Date(rv.created_at).toISOString().slice(0, 10) : '' %></span>
+              </div>
+              <% if (rv.title) { %>
+                <div class="mb-1 font-bold text-white"><%= rv.title %></div>
+              <% } %>
+              <% if (rv.content) { %>
+                <div class="whitespace-pre-line text-sm text-gray-400"><%= rv.content %></div>
+              <% } %>
+            </div>
+          <% }) %>
+        </div>
+      <% } else { %>
+        <p class="text-sm text-gray-400">暫時未有評價，歡迎成為第一位分享用後感嘅客人。</p>
+      <% } %>
+
+      <!-- Google 商家評價 -->
+      <% const _gr = (typeof googleReviews !== 'undefined') ? googleReviews : null; %>
+      <% if (_gr && Array.isArray(_gr.reviews) && _gr.reviews.length) { %>
+        <div class="mt-6 rounded-xl border border-ink-600 bg-ink-800/60 p-4">
+          <div class="mb-3 flex flex-wrap items-center gap-2">
+            <span class="text-sm font-bold text-gray-200">Google 店鋪評價</span>
+            <% if (_gr.rating != null) { %>
+              <span class="text-gold text-sm"><%= '★'.repeat(Math.round(_gr.rating)) + '☆'.repeat(5 - Math.round(_gr.rating)) %></span>
+              <span class="text-sm font-bold text-white"><%= _gr.rating %></span>
+              <span class="text-xs text-gray-400">（<%= _gr.total %> 則）</span>
+            <% } %>
+            <% if (_gr.mapsUri) { %>
+              <a href="<%= _gr.mapsUri %>" target="_blank" rel="noopener" class="ml-auto text-xs text-gold-light underline">在 Google 睇全部</a>
+            <% } %>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <% _gr.reviews.slice(0, 4).forEach((g) => { %>
+              <% const gn = Math.max(0, Math.min(5, Math.round(Number(g.rating) || 0))); %>
+              <div class="rounded-lg border border-ink-700 bg-ink-850 p-3">
+                <div class="flex items-center gap-2">
+                  <span class="text-gold text-xs"><%= '★'.repeat(gn) + '☆'.repeat(5 - gn) %></span>
+                  <span class="text-xs font-bold text-gray-200"><%= g.author %></span>
+                  <span class="ml-auto text-xs text-gray-500"><%= g.relativeTime %></span>
+                </div>
+                <% if (g.text) { %>
+                  <p class="mt-1 line-clamp-4 text-xs text-gray-400"><%= g.text %></p>
+                <% } %>
+              </div>
+            <% }) %>
+          </div>
+        </div>
+      <% } %>
+
+      <!-- 撰寫評價 -->
+      <div class="mt-6 border-t border-ink-700 pt-5">
+        <% if (user) { %>
+          <h3 class="mb-3 font-bold text-white">撰寫評價</h3>
+          <form id="mz-review-form" class="space-y-3" novalidate>
+            <div class="flex items-center gap-2">
+              <span class="text-sm text-gray-300">評分：</span>
+              <div id="mz-review-stars" class="flex items-center gap-1 text-2xl" role="radiogroup" aria-label="評分">
+                <% for (let i = 1; i <= 5; i++) { %>
+                  <button type="button" data-star="<%= i %>" aria-label="<%= i %> 星" class="mz-review-star leading-none text-gray-600 transition hover:text-gold">★</button>
+                <% } %>
+              </div>
+              <input type="hidden" id="mz-review-rating" name="rating" value="5">
+            </div>
+            <input id="mz-review-title" type="text" maxlength="255" placeholder="標題（可選）" class="w-full rounded-lg border border-ink-600 bg-ink-900 px-3 py-2 text-sm text-gray-200 placeholder:text-gray-500 focus:border-gold focus:outline-none">
+            <textarea id="mz-review-content" rows="3" maxlength="2000" placeholder="分享你用後感…" class="w-full rounded-lg border border-ink-600 bg-ink-900 px-3 py-2 text-sm text-gray-200 placeholder:text-gray-500 focus:border-gold focus:outline-none"></textarea>
+            <div class="flex items-center gap-3">
+              <button type="submit" id="mz-review-submit" class="rounded-full bg-wine px-5 py-2 text-sm font-bold text-white transition hover:opacity-90">提交評價</button>
+              <span id="mz-review-msg" class="text-sm" aria-live="polite"></span>
+            </div>
+          </form>
+        <% } else { %>
+          <p class="text-sm text-gray-400">
+            <a href="/login?redirect=<%= encodeURIComponent('/product/' + product.id) %>" class="text-gold-light underline">登入</a> 後就可以撰寫評價。
+          </p>
+        <% } %>
+      </div>
+    </div>
+
     <!-- 相關商品 -->
     <% if (relatedProducts && relatedProducts.length > 0) { %>
       <div class="mt-10">
@@ -377,11 +483,85 @@
       });
     }
     
+    // 產品評價提交
+    function initReviewForm() {
+      const form = document.getElementById('mz-review-form');
+      if (!form) return;
+      const starWrap = document.getElementById('mz-review-stars');
+      const ratingInput = document.getElementById('mz-review-rating');
+      const msg = document.getElementById('mz-review-msg');
+      const submitBtn = document.getElementById('mz-review-submit');
+
+      function paint(value) {
+        if (!starWrap) return;
+        starWrap.querySelectorAll('.mz-review-star').forEach(function (btn) {
+          const n = parseInt(btn.getAttribute('data-star'), 10);
+          btn.classList.toggle('text-gold', n <= value);
+          btn.classList.toggle('text-gray-600', n > value);
+        });
+      }
+      paint(parseInt(ratingInput && ratingInput.value, 10) || 5);
+
+      if (starWrap) {
+        starWrap.addEventListener('click', function (e) {
+          const btn = e.target.closest ? e.target.closest('.mz-review-star') : null;
+          if (!btn) return;
+          const n = parseInt(btn.getAttribute('data-star'), 10);
+          if (ratingInput) ratingInput.value = String(n);
+          paint(n);
+        });
+      }
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (!msg) return;
+        const rating = parseInt(ratingInput && ratingInput.value, 10);
+        if (!rating || rating < 1 || rating > 5) {
+          msg.textContent = '請選擇評分';
+          msg.className = 'text-sm text-red-400';
+          return;
+        }
+        const headers = { 'Content-Type': 'application/json' };
+        const token = document.querySelector('meta[name="csrf-token"]');
+        if (token && token.content) {
+          headers['csrf-token'] = token.content;
+          headers['X-CSRF-Token'] = token.content;
+        }
+        if (submitBtn) submitBtn.disabled = true;
+        msg.textContent = '提交中…';
+        msg.className = 'text-sm text-gray-400';
+        try {
+          const resp = await fetch('/api/products/' + encodeURIComponent(currentProduct.id) + '/reviews', {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify({
+              rating: rating,
+              title: (document.getElementById('mz-review-title') || {}).value || '',
+              content: (document.getElementById('mz-review-content') || {}).value || '',
+            }),
+          });
+          const data = await resp.json().catch(function () { return {}; });
+          if (!resp.ok) throw new Error(data.error || '提交失敗');
+          form.reset();
+          if (ratingInput) ratingInput.value = '5';
+          paint(5);
+          msg.textContent = data.message || '評價已提交，等待審核';
+          msg.className = 'text-sm text-emerald-400';
+        } catch (err) {
+          msg.textContent = (err && err.message) ? err.message : '提交失敗';
+          msg.className = 'text-sm text-red-400';
+        } finally {
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    }
+
     // Initialize
     document.addEventListener('DOMContentLoaded', async function() {
       checkAgeVerification();
       // cart count 由共享 cart-client 自動 refresh
       initGalleryThumbs();
+      initReviewForm();
     });
   </script>
 </body>

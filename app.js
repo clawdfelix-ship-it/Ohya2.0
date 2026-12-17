@@ -30,6 +30,7 @@ const { loginLimiter, createAdminWriteMiddleware, webhookLimiter, cspReportLimit
 const { normalizeCspReports } = require('./utils/security/cspReport');
 const { storeInfo } = require('./utils/storeInfo');
 const { buildProductSearchCondition, productSearchLike } = require('./utils/productSearch');
+const { fetchGoogleReviews } = require('./utils/googleReviews');
 const {
   isInStockCategory,
   inStockSqlCondition,
@@ -1449,6 +1450,10 @@ app.use(async (req, res, next) => {
           product,
           relatedProducts,
           relatedGuides: [],
+          reviews: [],
+          reviewCount: 0,
+          reviewAvg: 0,
+          googleReviews: null,
           user: res.locals.user,
           formatPrice,
           selectedCategorySlug: null,
@@ -1598,11 +1603,46 @@ app.use(async (req, res, next) => {
         relatedGuides = [];
       }
 
+      // 產品評價（只顯示已審核）+ 統計
+      let reviews = [];
+      try {
+        const reviewsResult = await pool.query(
+          `SELECT r.id, r.rating, r.title, r.content, r.is_verified, r.created_at,
+                  COALESCE(NULLIF(u.first_name, ''), u.username, '客戶') AS author
+             FROM product_reviews r
+             LEFT JOIN users u ON r.user_id = u.id
+            WHERE r.product_id = $1 AND r.status = 'approved'
+            ORDER BY r.created_at DESC
+            LIMIT 50`,
+          [id]
+        );
+        reviews = reviewsResult.rows;
+      } catch (e) {
+        console.warn('product reviews query failed:', e.message);
+        reviews = [];
+      }
+      const reviewCount = reviews.length;
+      const reviewAvg = reviewCount
+        ? Math.round((reviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / reviewCount) * 10) / 10
+        : 0;
+
+      // Google 商家評價（選用；未設定 GOOGLE_PLACES_API_KEY / GOOGLE_PLACE_ID 就係 null）
+      let googleReviews = null;
+      try {
+        googleReviews = await fetchGoogleReviews();
+      } catch (e) {
+        googleReviews = null;
+      }
+
       res.render('product', {
         title: product.name,
         product,
         relatedProducts,
         relatedGuides,
+        reviews,
+        reviewCount,
+        reviewAvg,
+        googleReviews,
         user: res.locals.user,
         formatPrice,
         showWholesale: _seeWholesale,

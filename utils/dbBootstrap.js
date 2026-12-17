@@ -531,6 +531,65 @@ const CORE_BOOTSTRAP_STEPS = [
     `,
   },
   {
+    name: 'return requests',
+    sql: `
+      CREATE TABLE IF NOT EXISTS return_requests (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL,
+        items JSON,
+        return_method VARCHAR(50) NOT NULL,
+        images JSON,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        admin_note TEXT,
+        refund_amount DECIMAL(10,2),
+        tracking_number VARCHAR(100),
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_return_requests_order_id ON return_requests(order_id);
+      CREATE INDEX IF NOT EXISTS idx_return_requests_user_id ON return_requests(user_id);
+      CREATE INDEX IF NOT EXISTS idx_return_requests_status ON return_requests(status);
+    `,
+  },
+  {
+    name: 'order status histories',
+    sql: `
+      CREATE TABLE IF NOT EXISTS order_status_histories (
+        id SERIAL PRIMARY KEY,
+        order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        status VARCHAR(50) NOT NULL,
+        notes TEXT,
+        created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_order_status_histories_order_id ON order_status_histories(order_id);
+      CREATE INDEX IF NOT EXISTS idx_order_status_histories_created_at ON order_status_histories(created_at);
+    `,
+  },
+  {
+    name: 'product reviews',
+    sql: `
+      CREATE TABLE IF NOT EXISTS product_reviews (
+        id SERIAL PRIMARY KEY,
+        product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+        rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+        title VARCHAR(255),
+        content TEXT,
+        images JSON,
+        is_verified BOOLEAN DEFAULT false,
+        status VARCHAR(20) DEFAULT 'pending',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_product_reviews_product_id ON product_reviews(product_id);
+      CREATE INDEX IF NOT EXISTS idx_product_reviews_status ON product_reviews(status);
+    `,
+  },
+  {
     name: 'payment transactions',
     sql: `
       CREATE TABLE IF NOT EXISTS payment_transactions (

@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { validateManualOrder, sumSubtotal } = require('../routes/admin-order-create');
+const { validateManualOrder, sumSubtotal, parseItemsTable } = require('../routes/admin-order-create');
 
 const validBody = {
   contact_name: '陳大文',
@@ -167,4 +167,98 @@ test('有齊 2 個端點同權限檢查', () => {
   assert.match(src, /app\.post\('\/api\/admin\/orders'/);
   assert.match(src, /requirePermission\('orders:write'\)/);
   assert.match(src, /requirePermission\('orders:read'\)/);
+});
+
+// ---------------------------------------------------------------------
+// parseItemsTable（Excel / CSV 匯入商品清單）
+// ---------------------------------------------------------------------
+test('解析英文表頭 + 行號（跳過表頭）', () => {
+  const out = parseItemsTable([
+    ['sku', 'barcode', 'quantity', 'unit_price'],
+    ['SKU-1', '', '2', '10.5'],
+    ['', '4900000000000', '3', ''],
+  ]);
+  assert.equal(out.items.length, 2);
+  assert.deepEqual(out.items[0], {
+    line: 2, sku: 'SKU-1', barcode: '', quantity: 2, unitPrice: 10.5, error: null,
+  });
+  assert.deepEqual(out.items[1], {
+    line: 3, sku: '', barcode: '4900000000000', quantity: 3, unitPrice: null, error: null,
+  });
+});
+
+test('解析中文表頭別名 + 去 BOM', () => {
+  const out = parseItemsTable([
+    ['\uFEFFSKU', '條碼', '數量', '單價'],
+    ['A1', 'B1', '1', '99'],
+  ]);
+  assert.equal(out.items[0].sku, 'A1');
+  assert.equal(out.items[0].barcode, 'B1');
+  assert.equal(out.items[0].quantity, 1);
+  assert.equal(out.items[0].unitPrice, 99);
+});
+
+test('冇數量欄 / 冇單價欄時用預設值', () => {
+  const out = parseItemsTable([
+    ['sku'],
+    ['SKU-9'],
+  ]);
+  assert.equal(out.items[0].quantity, 1, '預設數量 1');
+  assert.equal(out.items[0].unitPrice, null, '冇單價欄 → null（由後端補 DB 價）');
+});
+
+test('數量唔正確 → 行內 error', () => {
+  const out = parseItemsTable([
+    ['sku', 'quantity'],
+    ['SKU-1', '0'],
+    ['SKU-2', '1.5'],
+  ]);
+  assert.equal(out.items[0].error, '數量唔正確');
+  assert.equal(out.items[1].error, '數量唔正確');
+});
+
+test('單價負數 → 行內 error', () => {
+  const out = parseItemsTable([
+    ['sku', 'unit_price'],
+    ['SKU-1', '-5'],
+  ]);
+  assert.equal(out.items[0].error, '單價唔正確');
+});
+
+test('單價 0 接受', () => {
+  const out = parseItemsTable([
+    ['sku', 'unit_price'],
+    ['SKU-1', '0'],
+  ]);
+  assert.equal(out.items[0].unitPrice, 0);
+  assert.equal(out.items[0].error, null);
+});
+
+test('每行冇 SKU 同 barcode → error', () => {
+  const out = parseItemsTable([
+    ['sku', 'barcode', 'quantity'],
+    ['', '', '1'],
+  ]);
+  assert.equal(out.items[0].error, '冇 SKU 或 barcode');
+});
+
+test('冇 SKU / barcode 欄 → 整體 error', () => {
+  const out = parseItemsTable([
+    ['name', 'qty'],
+    ['商品', '1'],
+  ]);
+  assert.match(out.error, /SKU 或 barcode/);
+});
+
+test('空檔案 / 只有表頭 → error', () => {
+  assert.ok(parseItemsTable([]).error);
+  assert.ok(parseItemsTable([['sku', 'barcode']]).error);
+});
+
+test('匯入端點：template + parse-items-file + multer', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin-order-create.js'), 'utf8');
+  assert.match(src, /app\.get\('\/api\/admin\/order-edit\/items-template\.csv'/);
+  assert.match(src, /app\.post\(\s*'\/api\/admin\/order-edit\/parse-items-file'/);
+  assert.match(src, /multer/);
+  assert.match(src, /exceljs/);
 });

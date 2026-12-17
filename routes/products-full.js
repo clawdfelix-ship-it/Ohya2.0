@@ -5,7 +5,7 @@
 
 module.exports = function(app, pool) {
 
-  const { requireAdmin, requirePermission } = require('./middleware/auth');
+  const { requireAdmin, requirePermission, requireAuth } = require('./middleware/auth');
   const { computeNewStock } = require('../lib/inventory');
   // 公開 endpoint 用欄位白名單，避免 `p.*` 將成本／上游 payload 洩露（P0 2026-11-16）
   const { PUBLIC_PRODUCT_SELECT } = require('../utils/publicProductColumns');
@@ -911,13 +911,18 @@ module.exports = function(app, pool) {
   // ===========================================
 
   // User submit review
-  app.post('/api/products/:id/reviews', async (req, res) => {
+  app.post('/api/products/:id/reviews', requireAuth, async (req, res) => {
     try {
       if (!req.user) {
         return res.status(401).json({ error: '需要登入' });
       }
       const { id } = req.params;
       const { rating, title, content, images } = req.body;
+
+      const ratingNum = parseInt(rating, 10);
+      if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+        return res.status(400).json({ error: '評分必須為 1 至 5 星' });
+      }
 
       // Check if product exists
       const productCheck = await pool.query('SELECT id FROM products WHERE id = $1', [id]);
@@ -928,7 +933,7 @@ module.exports = function(app, pool) {
       await pool.query(`
         INSERT INTO product_reviews (product_id, user_id, rating, title, content, images, status)
         VALUES ($1, $2, $3, $4, $5, $6, 'pending')
-      `, [id, req.user.id, rating, title || null, content || null, images ? JSON.stringify(images) : null]);
+      `, [id, req.user.id, ratingNum, title || null, content || null, images ? JSON.stringify(images) : null]);
 
       res.json({ success: true, message: '評價已提交，等待審核' });
     } catch (err) {

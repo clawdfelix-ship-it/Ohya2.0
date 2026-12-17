@@ -19,6 +19,19 @@ const MAX_MONEY = 99999999.99;
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
+// 延遲載入 multer（避免未安裝依賴時 require 即爆）
+let _itemsUpload = null;
+function getItemsUpload() {
+  if (!_itemsUpload) {
+    const multer = require('multer');
+    _itemsUpload = multer({
+      storage: multer.memoryStorage(),
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }).single('file');
+  }
+  return _itemsUpload;
+}
+
 /** 表單校驗（純函數，方便測試）。非法會 throw { code:'BAD_REQUEST', message }。 */
 function validateManualOrder(body) {
   const b = body || {};
@@ -80,6 +93,113 @@ function validateManualOrder(body) {
 /** 由訂單項目加總商品小計。 */
 function sumSubtotal(items) {
   return round2(items.reduce((sum, it) => sum + round2(it.unitPrice * it.quantity), 0));
+}
+
+/* ----------------------------------------------------------------------
+   Excel / CSV 匯入商品清單
+   ---------------------------------------------------------------------- */
+
+/** 讀表格儲存格成純文字（處理 exceljs 嘅 richText / formula / date）。 */
+function cellText(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'object') {
+    if (Array.isArray(v.richText)) return v.richText.map((t) => t.text).join('');
+    if (v.text !== undefined) return String(v.text);
+    if (v.result !== undefined) return String(v.result);
+    if (v instanceof Date) return v.toISOString();
+    return '';
+  }
+  return String(v).replace(/^\uFEFF/, '').trim();
+}
+
+/** 表頭正規化：去 BOM、轉細寫、去空白同底線。 */
+function normHeader(h) {
+  return String(h == null ? '' : h)
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '');
+}
+
+// 表頭別名（正規化後比對）
+const HEADER_ALIASES = {
+  sku: ['sku', 'skucode', '貨號', '商品編號'],
+  barcode: ['barcode', '條碼', '条码', '國際條碼', 'ean', 'upc'],
+  quantity: ['quantity', 'qty', '數量', '数量', '件數'],
+  price: ['unitprice', 'price', '單價', '单价', '售價', '售价', '價格', '价格'],
+};
+
+/**
+ * 將表格資料（array of rows）轉成商品清單（純函數，方便測試）。
+ * 回傳 { error } 或 { items: [{ line, sku, barcode, quantity, unitPrice, error }] }
+ */
+function parseItemsTable(rows) {
+  if (!Array.isArray(rows) || !rows.length) return { error: '檔案冇內容' };
+
+  const header = (rows[0] || []).map(normHeader);
+  const col = {};
+  for (const [key, aliases] of Object.entries(HEADER_ALIASES)) {
+    const idx = header.findIndex((h) => aliases.includes(h));
+    if (idx >= 0) col[key] = idx;
+  }
+  if (col.sku == null && col.barcode == null) {
+    return { error: '搵唔到 SKU 或 barcode 欄（請下載範本跟格式）' };
+  }
+
+  const items = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const cell = (idx) => (idx == null ? '' : String(r[idx] == null ? '' : r[idx]).trim());
+    const sku = cell(col.sku);
+    const barcode = cell(col.barcode);
+    const rawQty = cell(col.quantity);
+    const rawPrice = cell(col.price);
+
+    const item = { line: i + 1, sku, barcode, quantity: 1, unitPrice: null, error: null };
+    if (!sku && !barcode) {
+      item.error = '冇 SKU 或 barcode';
+    } else {
+      if (rawQty) {
+        const q = Number(rawQty);
+        if (!Number.isInteger(q) || q < 1) item.error = '數量唔正確';
+        else item.quantity = q;
+      }
+      if (rawPrice) {
+        const p = Number(rawPrice);
+        if (!Number.isFinite(p) || p < 0) item.error = item.error || '單價唔正確';
+        else item.unitPrice = p;
+      }
+    }
+    items.push(item);
+  }
+
+  if (!items.length) return { error: '檔案冇商品資料' };
+  return { items };
+}
+
+/** 由 buffer 讀出表格（支援 .csv / .xlsx）。非支援格式 throw { code:'BAD_FILE' }。 */
+async function readSheetRows(buffer, filename) {
+  const ExcelJS = require('exceljs');
+  const name = String(filename || '').toLowerCase();
+  const wb = new ExcelJS.Workbook();
+  if (name.endsWith('.csv') || name.endsWith('.txt')) {
+    const { Readable } = require('stream');
+    await wb.csv.read(Readable.from(buffer.toString('utf8')));
+  } else if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) {
+    await wb.xlsx.load(buffer);
+  } else {
+    throw Object.assign(new Error('只支援 .csv 或 .xlsx 檔案'), { code: 'BAD_FILE' });
+  }
+  const ws = wb.worksheets[0];
+  if (!ws) return [];
+  const rows = [];
+  ws.eachRow({ includeEmpty: false }, (row) => {
+    const arr = [];
+    const n = row.cellCount;
+    for (let c = 1; c <= n; c += 1) arr.push(cellText(row.getCell(c).value));
+    rows.push(arr);
+  });
+  return rows;
 }
 
 module.exports = function registerAdminOrderCreate(app, pool) {
@@ -285,7 +405,134 @@ module.exports = function registerAdminOrderCreate(app, pool) {
       client.release();
     }
   });
+
+  /* ----------------------------------------------------------------------
+     下載商品清單範本 CSV
+  ---------------------------------------------------------------------- */
+  app.get('/api/admin/order-edit/items-template.csv', requirePermission('orders:read'), (req, res) => {
+    const lines = [
+      'sku,barcode,quantity,unit_price',
+      'SKU-001,4900000000000,2,46.5',
+      ',4900000000001,1,',
+    ];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="order-items-template-${new Date().toISOString().slice(0, 10)}.csv"`
+    );
+    res.send('\uFEFF' + lines.join('\n') + '\n');
+  });
+
+  /* ----------------------------------------------------------------------
+     解析 Excel / CSV 商品清單（只回預覽，唔寫入）
+     body: multipart file（.csv / .xlsx）
+     回 { rows:[...], summary:{total,ok,error} }
+  ---------------------------------------------------------------------- */
+  app.post(
+    '/api/admin/order-edit/parse-items-file',
+    requirePermission('orders:read'),
+    (req, res) => {
+      getItemsUpload()(req, res, async (err) => {
+        if (err) return res.status(400).json({ error: '檔案太大（上限 5MB）或上傳失敗' });
+        try {
+          if (!req.file) return res.status(400).json({ error: '沒有上傳檔案' });
+
+          const rows = await readSheetRows(req.file.buffer, req.file.originalname);
+          const parsed = parseItemsTable(rows);
+          if (parsed.error) return res.status(400).json({ error: parsed.error });
+          if (parsed.items.length > MAX_ITEMS) {
+            return res.status(400).json({ error: `最多 ${MAX_ITEMS} 項商品` });
+          }
+
+          // 用 SKU / barcode 查商品（大小寫不拘）
+          const tokens = [
+            ...new Set(
+              parsed.items
+                .flatMap((it) => [it.sku, it.barcode])
+                .filter(Boolean)
+                .map((t) => t.toLowerCase())
+            ),
+          ];
+          const bySku = new Map();
+          const byBarcode = new Map();
+          if (tokens.length) {
+            const q = await pool.query(
+              `SELECT s.id, s.product_id, s.sku, s.barcode, s.attributes, s.price,
+                      p.name AS product_name, p.price AS product_price
+                 FROM product_skus s
+                 JOIN products p ON p.id = s.product_id
+                WHERE lower(s.sku) = ANY($1) OR lower(s.barcode) = ANY($1)`,
+              [tokens]
+            );
+            q.rows.forEach((s) => {
+              if (s.sku && !bySku.has(String(s.sku).toLowerCase())) bySku.set(String(s.sku).toLowerCase(), s);
+              if (s.barcode && !byBarcode.has(String(s.barcode).toLowerCase())) {
+                byBarcode.set(String(s.barcode).toLowerCase(), s);
+              }
+            });
+          }
+
+          const outRows = parsed.items.map((it) => {
+            const base = {
+              line: it.line,
+              sku: it.sku,
+              barcode: it.barcode,
+              quantity: it.quantity,
+              unit_price: it.unitPrice,
+            };
+            if (it.error) return { ...base, error: it.error };
+
+            const match =
+              (it.sku && bySku.get(it.sku.toLowerCase())) ||
+              (it.barcode && byBarcode.get(it.barcode.toLowerCase())) ||
+              (it.barcode && bySku.get(it.barcode.toLowerCase())) ||
+              (it.sku && byBarcode.get(it.sku.toLowerCase()));
+            if (!match) return { ...base, error: '搵唔到對應商品' };
+
+            const dbPrice = match.price != null ? Number(match.price) : Number(match.product_price);
+            let unitPrice = it.unitPrice;
+            let priceSource = 'file';
+            if (unitPrice == null) {
+              unitPrice = Number.isFinite(dbPrice) ? dbPrice : 0;
+              priceSource = 'db';
+            }
+
+            let skuLabel = match.sku || 'SKU#' + match.id;
+            try {
+              const a = match.attributes;
+              if (a && typeof a === 'object') skuLabel += ' (' + Object.values(a).join('/') + ')';
+            } catch (e) {}
+
+            return {
+              line: it.line,
+              sku: it.sku,
+              barcode: it.barcode,
+              quantity: it.quantity,
+              unit_price: unitPrice,
+              product_id: match.product_id,
+              sku_id: match.id,
+              name: match.product_name,
+              sku_label: skuLabel,
+              price_source: priceSource,
+              error: null,
+            };
+          });
+
+          const ok = outRows.filter((r) => !r.error).length;
+          res.json({
+            rows: outRows,
+            summary: { total: outRows.length, ok, error: outRows.length - ok },
+          });
+        } catch (e) {
+          if (e && e.code === 'BAD_FILE') return res.status(400).json({ error: e.message });
+          console.error(e);
+          res.status(500).json({ error: '解析檔案失敗' });
+        }
+      });
+    }
+  );
 };
 
 module.exports.validateManualOrder = validateManualOrder;
 module.exports.sumSubtotal = sumSubtotal;
+module.exports.parseItemsTable = parseItemsTable;

@@ -109,6 +109,111 @@
   const itemsTbody = el('tbody', {});
   const totalBox = el('div', { class: 'text-right text-sm font-semibold' });
 
+  // 匯入 Excel / CSV（SKU / barcode 對應商品）
+  const importFileInput = el('input', { type: 'file', accept: '.csv,.xlsx', class: 'hidden' });
+  const importPreview = el('div', { class: 'space-y-2' });
+  const importBtn = el('button', { class: 'admin-btn-secondary', type: 'button', text: '匯入 Excel/CSV' });
+
+  async function runImport(file) {
+    setError('');
+    importPreview.textContent = '解析中…';
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const data = await adminApiRequest('/api/admin/order-edit/parse-items-file', {
+        method: 'POST',
+        formData: fd,
+      });
+      renderImportPreview(data);
+    } catch (e) {
+      importPreview.textContent = '';
+      importPreview.appendChild(el('div', { class: 'admin-error', text: '匯入失敗：' + e.message }));
+    } finally {
+      importFileInput.value = '';
+    }
+  }
+
+  function renderImportPreview(data) {
+    importPreview.textContent = '';
+    const rows = (data && data.rows) || [];
+    const summary = (data && data.summary) || { total: rows.length, ok: 0, error: 0 };
+
+    const tbody = el('tbody', {});
+    rows.forEach((r) => {
+      tbody.appendChild(
+        el('tr', {}, [
+          el('td', { text: String(r.line) }),
+          el('td', { text: r.error ? '—' : r.name || '' }),
+          el('td', { text: r.sku || r.barcode || '' }),
+          el('td', { text: String(r.quantity != null ? r.quantity : '') }),
+          el('td', {
+            text: r.error ? '—' : money(r.unit_price) + (r.price_source === 'db' ? '（DB）' : ''),
+          }),
+          el('td', {
+            class: r.error ? 'text-red-600' : 'text-green-600',
+            text: r.error ? '✕ ' + r.error : '✓ OK',
+          }),
+        ])
+      );
+    });
+
+    importPreview.appendChild(
+      el('div', {
+        class: 'text-sm',
+        text: `共 ${summary.total} 行：成功 ${summary.ok}、錯誤 ${summary.error}`,
+      })
+    );
+    importPreview.appendChild(
+      el('table', { class: 'admin-table' }, [
+        el('thead', {}, [
+          el('tr', {}, [
+            el('th', { text: '行' }),
+            el('th', { text: '商品' }),
+            el('th', { text: 'SKU / 條碼' }),
+            el('th', { text: '數量' }),
+            el('th', { text: '單價' }),
+            el('th', { text: '狀態' }),
+          ]),
+        ]),
+        tbody,
+      ])
+    );
+
+    const okRows = rows.filter((r) => !r.error);
+    const confirmBtn = el('button', {
+      class: 'admin-btn',
+      type: 'button',
+      text: `確認匯入 ${okRows.length} 項`,
+    });
+    confirmBtn.disabled = okRows.length === 0;
+    confirmBtn.onclick = () => {
+      okRows.forEach((r) => {
+        state.items.push({
+          product_id: r.product_id,
+          sku_id: r.sku_id,
+          name: r.name,
+          sku_label: r.sku_label,
+          unit_price: round2(r.unit_price),
+          quantity: r.quantity,
+        });
+      });
+      importPreview.textContent = '';
+      setError('');
+      renderItems();
+    };
+    const cancelBtn = el('button', { class: 'admin-btn-secondary', type: 'button', text: '取消' });
+    cancelBtn.onclick = () => {
+      importPreview.textContent = '';
+    };
+    importPreview.appendChild(el('div', { class: 'flex gap-2' }, [confirmBtn, cancelBtn]));
+  }
+
+  importBtn.onclick = () => importFileInput.click();
+  importFileInput.onchange = () => {
+    const f = importFileInput.files && importFileInput.files[0];
+    if (f) runImport(f);
+  };
+
   function recalc() {
     const subtotal = round2(state.items.reduce((s, it) => s + round2(it.unit_price * it.quantity), 0));
     const ship = Number(fShip.value) || 0;
@@ -307,6 +412,16 @@
       field('備註', fNote),
 
       sectionTitle('商品（單價可自由自訂）'),
+      el('div', { class: 'flex flex-wrap items-center gap-2' }, [
+        importBtn,
+        el('a', {
+          class: 'text-xs text-blue-600 underline',
+          href: '/api/admin/order-edit/items-template.csv',
+          text: '下載範本',
+        }),
+        importFileInput,
+      ]),
+      importPreview,
       el('div', { class: 'space-y-1' }, [pSearch, pResults]),
       el('table', { class: 'admin-table' }, [
         el('thead', {}, [
@@ -347,6 +462,7 @@
     fDisc.value = '0';
     pSearch.value = '';
     pResults.textContent = '';
+    importPreview.textContent = '';
     state.items = [];
     setError('');
     renderItems();
