@@ -100,6 +100,18 @@
           <% } %>
         <% } %>
 
+        <%# 優惠碼輸入（登入用戶先有） %>
+        <% if (user) { %>
+        <div class="rounded-xl border border-gold/30 bg-ink-800 p-3" id="coupon-box">
+          <label class="block text-sm font-bold text-gold-light mb-2">優惠碼</label>
+          <div class="flex items-center gap-2">
+            <input id="coupon-code-input" type="text" autocomplete="off" class="w-full rounded-lg border border-gray-600 bg-ink-800 text-gray-100 placeholder-gray-500 px-3 py-2 text-sm uppercase" placeholder="輸入優惠碼，例如 OHYA10">
+            <button type="button" id="coupon-apply-btn" class="shrink-0 rounded-lg bg-ink-700 px-4 py-2 text-sm font-bold text-gold-light">套用</button>
+          </div>
+          <p id="coupon-msg" class="mt-2 text-xs text-gray-400"></p>
+        </div>
+        <% } %>
+
         <div class="flex justify-between" id="discount-row" style="display:none">
           <span class="text-gray-400">積分折扣</span>
           <span class="font-bold text-green-400" id="discount-price">-HK$0</span>
@@ -108,6 +120,11 @@
         <div class="flex justify-between" id="coupon-row" style="display:none">
           <span class="text-gray-400">會員優惠（<%= couponPct %>%）</span>
           <span class="font-bold text-green-400" id="coupon-price">-HK$0</span>
+        </div>
+
+        <div class="flex justify-between" id="code-coupon-row" style="display:none">
+          <span class="text-gray-400" id="code-coupon-label">優惠碼折扣</span>
+          <span class="font-bold text-green-400" id="code-coupon-price">-HK$0</span>
         </div>
 
         <div class="flex justify-between gap-3">
@@ -245,19 +262,30 @@
     let couponDiscount = 0;
     let subtotalCents = 0;
 
-    // 統一更新總額（小計 − 積分折扣 − 會員優惠）
+    // 優惠碼（coupons 表）狀態；單位：仙
+    let appliedCouponCode = null;
+    let codeCouponCents = 0;
+
+    // 統一更新總額（小計 − 積分折扣 − 優惠券/會員優惠）
     function refreshTotals() {
       const couponRow = document.getElementById('coupon-row');
       const couponPrice = document.getElementById('coupon-price');
-      // 會員優惠優先：有 5% 優惠就直接套用（優惠客戶前台已隱藏積分兌換，appliedRedeemPts 恆為 0）
-      couponDiscount = (COUPON_PCT > 0 && subtotalCents > 0)
+      // 會員優惠（寫死電郵）：只喺未套用優惠碼時生效（優惠碼優先）
+      couponDiscount = (COUPON_PCT > 0 && subtotalCents > 0 && !appliedCouponCode)
         ? Math.round((subtotalCents / 100) * COUPON_PCT / 100 * 10) / 10 * 100
         : 0;
       if (couponRow) {
         couponRow.style.display = couponDiscount > 0 ? 'flex' : 'none';
         if (couponPrice) couponPrice.textContent = '-HK$' + (couponDiscount / 100).toFixed(1);
       }
-      const payableCents = subtotalCents - couponDiscount - pointsDiscount * 100;
+      // 優惠碼折扣
+      const codeRow = document.getElementById('code-coupon-row');
+      const codePrice = document.getElementById('code-coupon-price');
+      if (codeRow) {
+        codeRow.style.display = codeCouponCents > 0 ? 'flex' : 'none';
+        if (codePrice) codePrice.textContent = '-HK$' + (codeCouponCents / 100).toFixed(1);
+      }
+      const payableCents = subtotalCents - couponDiscount - codeCouponCents - pointsDiscount * 100;
       const totalEl = document.getElementById('total-price');
       if (totalEl) totalEl.textContent = formatPriceValue(payableCents);
     }
@@ -293,6 +321,65 @@
       if (discRow) discRow.style.display = pointsDiscount > 0 ? 'flex' : 'none';
       if (discPrice && pointsDiscount > 0) discPrice.textContent = '-HK$' + pointsDiscount.toFixed(1);
       refreshTotals();
+    }
+
+    function showCouponMsg(text, tone) {
+      const el = document.getElementById('coupon-msg');
+      if (!el) return;
+      const toneClass = tone === 'error' ? 'text-wine-light' : tone === 'success' ? 'text-green-400' : 'text-gray-400';
+      el.className = 'mt-2 text-xs ' + toneClass;
+      el.textContent = text || '';
+    }
+
+    async function applyCouponCode() {
+      const input = document.getElementById('coupon-code-input');
+      if (!input) return;
+      const code = String(input.value || '').trim().toUpperCase();
+      if (!code) {
+        appliedCouponCode = null;
+        codeCouponCents = 0;
+        showCouponMsg('');
+        refreshTotals();
+        return;
+      }
+      try {
+        const data = await requestJson('/api/coupons/validate', {
+          method: 'POST',
+          body: JSON.stringify({ code, order_total: subtotalCents / 100 }),
+        });
+        appliedCouponCode = (data.coupon && data.coupon.code) ? data.coupon.code : code;
+        codeCouponCents = Math.round((Number(data.discount_amount) || 0) * 100);
+        if (codeCouponCents > 0) {
+          showCouponMsg('已套用優惠碼「' + appliedCouponCode + '」，即減 ' + formatPriceValue(codeCouponCents), 'success');
+        } else {
+          showCouponMsg('已套用優惠碼「' + appliedCouponCode + '」', 'success');
+        }
+        // 優惠優先：套用優惠碼後停用積分兌換
+        const toggle = document.getElementById('use-points-toggle');
+        if (toggle && toggle.checked) {
+          toggle.checked = false;
+          const detail = document.getElementById('points-redeem-detail');
+          if (detail) detail.classList.add('hidden');
+        }
+        appliedRedeemPts = 0;
+        pointsDiscount = 0;
+        const discRow = document.getElementById('discount-row');
+        if (discRow) discRow.style.display = 'none';
+      } catch (error) {
+        appliedCouponCode = null;
+        codeCouponCents = 0;
+        showCouponMsg(error.message || '優惠碼無效', 'error');
+      }
+      refreshTotals();
+    }
+
+    function bindCouponUI() {
+      const btn = document.getElementById('coupon-apply-btn');
+      const input = document.getElementById('coupon-code-input');
+      if (btn) btn.addEventListener('click', applyCouponCode);
+      if (input) input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); applyCouponCode(); }
+      });
     }
 
     function bindPointsUI() {
@@ -761,6 +848,7 @@
             note,
             payment_method: selectedPayment,
             points_redeem: appliedRedeemPts > 0 ? appliedRedeemPts : 0,
+            coupon_code: appliedCouponCode || null,
             analytics: analyticsMeta,
           }),
         });
@@ -788,6 +876,7 @@
       checkAgeVerification();
       bindPointsUI();
       bindPickupUI();
+      bindCouponUI();
       try {
         await loadCart();
       } catch (error) {

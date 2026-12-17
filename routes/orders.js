@@ -154,12 +154,64 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       const userEmail = (userRow.rows[0] && userRow.rows[0].email) || null;
       const isCouponUser = !!userEmail && userEmail.trim().toLowerCase() === COUPON_EMAIL;
 
+      // ---- 優惠券（coupons 表）：客人輸入優惠碼，伺服器權威驗證（唔信前台） ----
+      let appliedCoupon = null; // { id, code }
+      let couponDiscountFromCode = 0;
+      const rawCouponCode = String(req.body.coupon_code || '').trim().toUpperCase();
+      if (rawCouponCode) {
+        const cr = await client.query('SELECT * FROM coupons WHERE code = $1 AND is_active = true', [rawCouponCode]);
+        const coupon = cr.rows[0];
+        if (!coupon) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: '優惠碼不存在' });
+        }
+        if (coupon.usage_limit && Number(coupon.used_count) >= Number(coupon.usage_limit)) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: '優惠碼已用完' });
+        }
+        const couponNow = new Date();
+        if (coupon.starts_at && new Date(coupon.starts_at) > couponNow) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: '優惠碼未生效' });
+        }
+        if (coupon.expires_at && new Date(coupon.expires_at) < couponNow) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: '優惠碼已過期' });
+        }
+        if (coupon.min_order_amount && subtotalMoney < Number(coupon.min_order_amount)) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: `訂單金額需滿 HK$${Number(coupon.min_order_amount).toFixed(1)} 先可以使用` });
+        }
+        if (coupon.usage_limit_per_user) {
+          const ur = await client.query(
+            'SELECT COUNT(*) FROM coupon_usages WHERE coupon_id = $1 AND user_id = $2',
+            [coupon.id, userId]
+          );
+          if (parseInt(ur.rows[0].count, 10) >= Number(coupon.usage_limit_per_user)) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: '你已用過呢個優惠碼' });
+          }
+        }
+        const ctype = String(coupon.type);
+        const cvalue = Number(coupon.value) || 0;
+        if (ctype === 'percentage') {
+          couponDiscountFromCode = subtotalMoney * (cvalue / 100);
+          if (coupon.max_discount_amount && couponDiscountFromCode > Number(coupon.max_discount_amount)) {
+            couponDiscountFromCode = Number(coupon.max_discount_amount);
+          }
+        } else if (ctype === 'fixed') {
+          couponDiscountFromCode = cvalue;
+        }
+        couponDiscountFromCode = Number(Math.min(Math.max(couponDiscountFromCode, 0), subtotalMoney).toFixed(1));
+        appliedCoupon = { id: coupon.id, code: coupon.code };
+      }
+
       // ---- 積分兌換：伺服器權威驗證（唔信前台） ----
-      // 優惠優先：優惠客戶唔准用積分（前台已隱藏積分選項，呢度再擋一次）
+      // 優惠優先：有優惠券或優惠客戶唔准用積分（前台已隱藏積分選項，呢度再擋一次）
       let pointsDiscount = 0;
       let appliedRedeem = 0;
       let pointsCfg = null;
-      if (usePoints && !isCouponUser) {
+      if (usePoints && !appliedCoupon && !isCouponUser) {
         const pointsService = require('../lib/pointsService');
         // 重用已 checkout 嘅 client，唔好喺 transaction 內再向 pool 借連線
         // （getPool max=1，會耗盡連線池直至 timeout → HTTP 500）
@@ -198,9 +250,11 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         }
       }
 
-      // 5% 優惠券：優惠優先，套用時積分已停用，故直接按商品小計計 5%
+      // 優惠券/會員優惠（互斥，優惠碼優先）：按商品小計計，記入 coupon_discount 獨立欄位。
       let couponDiscount = 0;
-      if (isCouponUser) {
+      if (appliedCoupon) {
+        couponDiscount = couponDiscountFromCode;
+      } else if (isCouponUser) {
         couponDiscount = Number((subtotalMoney * COUPON_PCT / 100).toFixed(1));
       }
 
@@ -237,6 +291,18 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
         String(now.getDate()).padStart(2, '0');
       const orderNumber = `OHYA-${ym}-${String(orderId).padStart(6, '0')}`;
       await client.query('UPDATE orders SET order_number = $1 WHERE id = $2', [orderNumber, orderId]);
+
+      // 優惠券使用落帳（同一交易內）：寫 coupon_usages + 累加 used_count
+      if (appliedCoupon) {
+        await client.query(
+          'INSERT INTO coupon_usages (coupon_id, user_id, order_id, discount_amount) VALUES ($1, $2, $3, $4)',
+          [appliedCoupon.id, userId, orderId, couponDiscount]
+        );
+        await client.query(
+          'UPDATE coupons SET used_count = COALESCE(used_count, 0) + 1, updated_at = NOW() WHERE id = $1',
+          [appliedCoupon.id]
+        );
+      }
 
       // Create order items（預購模式不扣庫存）
       for (const item of cartResult.rows) {

@@ -590,6 +590,46 @@ const CORE_BOOTSTRAP_STEPS = [
     `,
   },
   {
+    name: 'coupons',
+    sql: `
+      CREATE TABLE IF NOT EXISTS coupons (
+        id SERIAL PRIMARY KEY,
+        code VARCHAR(50) UNIQUE NOT NULL,
+        type VARCHAR(20) NOT NULL,
+        value DECIMAL(10,2) NOT NULL,
+        min_order_amount DECIMAL(10,2),
+        max_discount_amount DECIMAL(10,2),
+        usage_limit INTEGER,
+        usage_limit_per_user INTEGER,
+        used_count INTEGER DEFAULT 0,
+        allowed_categories JSON,
+        allowed_products JSON,
+        allowed_member_levels JSON,
+        starts_at TIMESTAMP WITH TIME ZONE,
+        expires_at TIMESTAMP WITH TIME ZONE,
+        is_active BOOLEAN DEFAULT true NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons(code);
+    `,
+  },
+  {
+    name: 'coupon usages',
+    sql: `
+      CREATE TABLE IF NOT EXISTS coupon_usages (
+        id SERIAL PRIMARY KEY,
+        coupon_id INTEGER NOT NULL REFERENCES coupons(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        discount_amount DECIMAL(10,2) NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_coupon_usages_coupon_id ON coupon_usages(coupon_id);
+      CREATE INDEX IF NOT EXISTS idx_coupon_usages_user_id ON coupon_usages(user_id);
+    `,
+  },
+  {
     name: 'payment transactions',
     sql: `
       CREATE TABLE IF NOT EXISTS payment_transactions (
