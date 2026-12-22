@@ -226,6 +226,10 @@ module.exports = function(app, pool) {
         ORDER BY p.created_at DESC
         LIMIT $1
       `, [limit]);
+      // CDN 快取 5 分鐘（Vercel Edge s-maxage=300），過期後 stale-while-revalidate
+      // 最多 10 分鐘。公開資料、唔因用戶而異。更新方式：後台改動精選商品後，
+      // 最多 5 分鐘自動生效（可即時手動 purge Vercel CDN 加速）。
+      res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
       res.json({ products: result.rows });
     } catch (err) {
       console.error(err);
@@ -1411,6 +1415,10 @@ module.exports = function(app, pool) {
         }
       });
 
+      // CDN 快取 10 分鐘（Vercel Edge s-maxage=600），過期後 stale-while-revalidate
+      // 最多 20 分鐘。公開資料。更新方式：新增／改動分類後最多 10 分鐘生效
+      // （可即時手動 purge Vercel CDN 加速）。
+      res.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=1200');
       res.json({ tree: roots, all: categories });
     } catch (err) {
       console.error(err);

@@ -4,6 +4,40 @@
 // Hong Kong E-commerce Full Feature
 // ===========================================
 
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** 後台重設密碼通知信（admin 改完即時直寄，結果寫入寄信記錄）。 */
+function buildPasswordResetEmail({ to, name, newPassword }) {
+  const who = name || '你好';
+  const body = `
+    <p style="margin:0 0 12px;">${escapeHtml(who)}，你好：</p>
+    <p style="margin:0 0 16px;">你嘅 Ohya 帳戶密碼已由管理員重設。新密碼如下：</p>
+    <p style="margin:0 0 16px;padding:12px 16px;background:#f6f6f4;border-radius:10px;font-size:18px;font-weight:700;letter-spacing:2px;">${escapeHtml(newPassword)}</p>
+    <p style="margin:0 0 8px;font-size:13px;color:#888;">為保障帳戶安全，請登入後盡快自行更改密碼。</p>
+    <p style="margin:0;font-size:13px;color:#888;">若你冇要求過重設密碼，請即聯絡我們。</p>`;
+  return {
+    to,
+    subject: '【Ohya】帳戶密碼已重設',
+    html: `<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#f6f6f4;font-family:-apple-system,'PingFang HK','Helvetica Neue',Arial,sans-serif;color:#222;">
+  <div style="max-width:560px;margin:0 auto;padding:24px 12px;">
+    <div style="background:#fff;border-radius:14px;overflow:hidden;border:1px solid #eee;">
+      <div style="background:#1f2a44;padding:20px 24px;"><span style="color:#fff;font-size:18px;font-weight:600;letter-spacing:.5px;">Ohya</span></div>
+      <div style="padding:24px;"><h1 style="font-size:19px;margin:0 0 16px;">帳戶密碼已重設</h1>${body}</div>
+      <div style="padding:16px 24px;background:#fafaf8;border-top:1px solid #eee;font-size:12px;color:#888;">此電郵由系統自動發出，請勿直接回覆。<br>© Ohya</div>
+    </div>
+  </div>
+</body></html>`,
+    text: `${who}，你好：\n\n你嘅 Ohya 帳戶密碼已由管理員重設。\n新密碼：${newPassword}\n\n為保障帳戶安全，請登入後盡快自行更改密碼。\n若你冇要求過重設密碼，請即聯絡我們。\n\n—\n此電郵由系統自動發出，請勿直接回覆。`,
+  };
+}
+
 module.exports = function(app, pool) {
 
   const requireAuth = require('./middleware/auth').requireAuth;
@@ -473,19 +507,41 @@ module.exports = function(app, pool) {
       const { id } = req.params;
       const { new_password } = req.body;
 
-      if (new_password.length < 6) {
+      if (!new_password || String(new_password).length < 6) {
         return res.status(400).json({ error: '密碼至少 6 位' });
       }
 
       const bcrypt = require('bcryptjs');
       const passwordHash = await bcrypt.hash(new_password, 10);
 
-      await pool.query(
-        'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2',
+      const updated = await pool.query(
+        'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 RETURNING id, username, email',
         [passwordHash, id]
       );
+      if (updated.rows.length === 0) {
+        return res.status(404).json({ error: '用戶不存在' });
+      }
+      const user = updated.rows[0];
 
-      res.json({ success: true });
+      // 即時直寄新密碼通知（best-effort）：唔再用 outbox 排隊等 cron 掃。
+      // 結果寫入 email_outbox 做記錄（sent/failed），失敗可喺後台「寄信記錄」補寄。
+      let emailSent = false;
+      if (user.email) {
+        try {
+          const { sendAndLog } = require('../utils/emailDelivery');
+          const msg = buildPasswordResetEmail({
+            to: user.email,
+            name: user.username,
+            newPassword: String(new_password),
+          });
+          const sent = await sendAndLog(pool, msg, { relatedType: 'password_reset', relatedId: user.id });
+          emailSent = !!(sent && sent.ok);
+        } catch (mailErr) {
+          console.error('[members] reset password email failed:', mailErr && mailErr.message ? mailErr.message : mailErr);
+        }
+      }
+
+      res.json({ success: true, emailed: !!user.email, emailSent });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: '服務器錯誤' });

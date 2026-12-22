@@ -117,9 +117,15 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       await client.query('BEGIN');
 
       // Get cart items（預購模式：不追蹤庫存，只驗商品仍上架）
+      // B2B 客戶以批發價落單（無批發價則回退零售價），與購物車顯示一致。
+      const isB2b = !!(req.session && req.session.isB2b);
+      const priceCol = isB2b
+        ? `COALESCE((SELECT MIN(ps.wholesale_price_hkd) FROM product_skus ps WHERE ps.product_id = p.id AND ps.is_active = true AND ps.wholesale_price_hkd IS NOT NULL), p.price) AS price`
+        : `p.price`;
+
       const cartResult = await client.query(`
         SELECT ci.id AS cart_item_id, ci.product_id, ci.quantity,
-               p.price, p.name, p.status
+               ${priceCol}, p.name, p.status
         FROM cart_items ci
         JOIN products p ON ci.product_id = p.id
         WHERE ci.user_id = $1
@@ -315,11 +321,31 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
       // Clear cart
       await client.query('DELETE FROM cart_items WHERE user_id = $1', [userId]);
 
-      // 喺同一個交易入面將交易電郵寫入 outbox（訂單 commit 成功 = 郵件一定已入隊）。
-      // 唔喺呢度直接 SMTP：serverless 冷啟動開新連線會逾時/被 relay 节流，
-      // 改由定時 worker（cron）補發，保證最終送到。
+      await client.query('COMMIT');
+
+      // P3-a 埋點：checkout 開始（server-side，order_ref = HMAC(order_id)）。
+      // 完全 fail-open，唔影響落單流程。只記非識別 metadata（session_id / referrer_type）。
+      try {
+        const analytics = app.locals && app.locals.analytics;
+        const meta = (req.body && req.body.analytics) || {};
+        if (analytics && typeof analytics.recordOrderEvent === 'function') {
+          analytics.recordOrderEvent({
+            orderId,
+            event: 'checkout_start',
+            step: 'order_created',
+            sessionId: meta.session_id,
+            referrerType: meta.referrer_type,
+            context: { item_count: cartResult.rows.length },
+          });
+        }
+      } catch (_) { /* fail-open */ }
+
+      // 即時直寄：落單當刻直接經 SMTP 寄確認電郵（客人）＋通知店主。
+      // 唔再入 outbox 等 cron 掃；寄信結果寫入 email_outbox 作記錄（sent/failed），
+      // 失敗可喺後台「寄信記錄」補寄。用返揸住嘅 client（pool max=1，唔可再借連線）。
       try {
         const { buildOrderConfirmation, buildAdminNewOrder } = require('../utils/orderEmails');
+        const { sendAndLog } = require('../utils/emailDelivery');
         const emailOrder = {
           order_number: orderNumber,
           contact_name: contact_name,
@@ -340,44 +366,13 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
           buildOrderConfirmation(emailOrder, emailItems),
           buildAdminNewOrder(emailOrder, emailItems),
         ].filter(Boolean);
-        for (const msg of messages) {
-          await client.query(`
-            INSERT INTO email_outbox
-              (to_address, subject, html_body, text_body, related_type, related_id)
-            VALUES ($1, $2, $3, $4, 'order', $5)
-          `, [msg.to, msg.subject, msg.html, msg.text, orderId]);
-        }
-      } catch (queueErr) {
-        // 入隊失敗唔可以靜默：交易回滚，避免訂單成立但冇通知。
-        await client.query('ROLLBACK');
-        console.error('[orders] outbox enqueue failed:', queueErr);
-        return res.status(500).json({ error: '建立訂單通知失敗，請重試' });
+        await Promise.all(messages.map((msg) =>
+          sendAndLog(client, msg, { relatedType: 'order', relatedId: orderId })
+        ));
+      } catch (mailErr) {
+        // 直寄失敗唔影響落單（訂單已 commit）；失敗已記錄，可由後台補寄。
+        console.error('[orders] direct order email failed:', mailErr && mailErr.message ? mailErr.message : mailErr);
       }
-
-      await client.query('COMMIT');
-
-      // P3-a 埋點：checkout 開始（server-side，order_ref = HMAC(order_id)）。
-      // 完全 fail-open，唔影響落單流程。只記非識別 metadata（session_id / referrer_type）。
-      try {
-        const analytics = app.locals && app.locals.analytics;
-        const meta = (req.body && req.body.analytics) || {};
-        if (analytics && typeof analytics.recordOrderEvent === 'function') {
-          analytics.recordOrderEvent({
-            orderId,
-            event: 'checkout_start',
-            step: 'order_created',
-            sessionId: meta.session_id,
-            referrerType: meta.referrer_type,
-            context: { item_count: cartResult.rows.length },
-          });
-        }
-      } catch (_) { /* fail-open */ }
-
-      // Best-effort：warm 實例即場試發（成功即時到，失敗由 cron 補發，唔阻塞回應）。
-      try {
-        const { flushOutbox } = require('../utils/outboxWorker');
-        await flushOutbox(pool, { limit: 5, maxRuntimeMs: 4000 });
-      } catch (_) { /* cron 會補發 */ }
 
       // 落單即為 PayMe 單建立付款請求（best-effort；失敗可喺訂單頁重新產生）。
       if (paymentCode === 'payme') {

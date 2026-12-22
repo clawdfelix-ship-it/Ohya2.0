@@ -4,7 +4,9 @@
 #
 # Ohya2.0 全店同步嘅 supervisor 包裝（畀 launchd 或手動跑）。
 # 解決「process 閃斷/重開機後要人手重啟」嘅問題：
-#   - 一輪成功完成（node exit 0）→ 閒置 SYNC_IDLE_SLEEP 秒（預設 6h）再跑下一輪
+#   - 一輪成功完成（node exit 0）→ 閒置 SYNC_IDLE_SLEEP 秒（預設 180 分鐘）再跑下一輪
+#     180 分鐘係為咗慳 Neon compute：每次同步都會 POST /api/internal/jobs/mzakka-import
+#     寫 DB，拉疏至每 3 個鐘一次，避免頻繁喚醒 Neon（庫存同步延遲可接受）。
 #   - 一輪失敗（node exit != 0）→ 退避 SYNC_FAIL_SLEEP 秒（預設 120s）後無限重試
 # node 內部已有「請求指數退避重試＋失敗 item 跳過」，呢層再兜底整個進程。
 #
@@ -14,7 +16,7 @@ set -uo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NODE_BIN="${NODE_BIN:-/opt/homebrew/bin/node}"
 
-IDLE_SLEEP="${SYNC_IDLE_SLEEP:-21600}"   # 成功一輪後等幾耐（6h）
+IDLE_SLEEP="${SYNC_IDLE_SLEEP:-10800}"   # 成功一輪後等幾耐（180 分鐘 = 3h）
 FAIL_SLEEP="${SYNC_FAIL_SLEEP:-120}"     # 失敗後幾多重試
 MAX_CONSEC_FAILS="${SYNC_MAX_CONSEC_FAILS:-0}"  # 0 = 無限重試
 

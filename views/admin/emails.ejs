@@ -1,0 +1,42 @@
+<div id="admin-emails" class="space-y-3">
+  <div id="em-error" class="admin-error hidden"></div>
+  <div id="em-flash" class="text-sm text-[#008060]"></div>
+
+  <div class="admin-card space-y-2">
+    <div class="font-bold">寄信記錄</div>
+    <div class="text-sm opacity-70">交易電郵（落單確認、通知店主等）即時寄送結果。失敗件可喺度手動補寄，權限由後端 requireSuperAdmin 把關。</div>
+    <div class="flex flex-wrap gap-2 items-end">
+      <label class="text-sm">
+        <div class="mb-1">狀態</div>
+        <select id="em-status" class="admin-input">
+          <option value="">全部</option>
+          <option value="failed">失敗</option>
+          <option value="sent">成功</option>
+        </select>
+      </label>
+      <button id="em-search" class="admin-btn" type="button">查詢</button>
+      <button id="em-refresh" class="admin-btn-secondary" type="button">刷新</button>
+    </div>
+  </div>
+
+  <div class="admin-card space-y-3">
+    <table class="admin-table">
+      <thead>
+        <tr>
+          <th>時間</th>
+          <th>收件人</th>
+          <th>主旨</th>
+          <th>狀態</th>
+          <th>嘗試</th>
+          <th>錯誤訊息</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="em-tbody"></tbody>
+    </table>
+    <div id="em-pagination" class="flex flex-wrap gap-2 items-center"></div>
+  </div>
+
+  <script src="/js/admin/common.js"></script>
+  <script src="/js/admin/emails.js"></script>
+</div>

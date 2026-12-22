@@ -163,9 +163,17 @@ if (!connectionString) {
 
 const pool = getPool();
 
-// 開機時由 app_settings 載入已存 JPY→HKD 匯率（失敗退回 env/預設，唔阻啟動）
-if (connectionString) {
-  (async () => {
+// 由 app_settings 載入已存 JPY→HKD 匯率（失敗退回 env/預設）。
+//
+// 以前係「開機即查一次」，但 serverless 每次冷啟動都會執行 → 任何請求（包括
+// /api/health 監控探測）都會查一次 DB，令 Neon 5 分鐘閒置休眠永遠達唔到。
+// 改為「延後載入 + memoize」：第一次非 health 請求先查一次，之後沿用記憶體值；
+// health 檢查完全唔會觸發 DB 查詢。
+let runtimeRateLoadPromise = null;
+function ensureRuntimeRateLoaded() {
+  if (!connectionString) return null;
+  if (runtimeRateLoadPromise) return runtimeRateLoadPromise;
+  runtimeRateLoadPromise = (async () => {
     try {
       const { getSetting } = require('./utils/settings');
       const { setRuntimeRate } = require('./utils/currency');
@@ -177,8 +185,10 @@ if (connectionString) {
       }
     } catch (err) {
       console.warn('載入匯率設定失敗（沿用 env/預設）：', err.message);
+      runtimeRateLoadPromise = null; // 容許下次再試
     }
   })();
+  return runtimeRateLoadPromise;
 }
 
 // EJS 模板引擎配置
@@ -264,6 +274,16 @@ if (connectionString) {
   // Fallback for when DB not configured - still boot so we can see error
   console.warn('No DATABASE_URL, session will not work');
 }
+
+// 匯率延後載入：喺第一個「非 health」請求時先查一次 app_settings（memoize）。
+// 跳過 /api/health，避免監控探測喚醒 Neon；fire-and-forget 唔阻塞請求
+// （同原本開機 IIFE 一樣係 best-effort，稍後生效）。
+app.use((req, res, next) => {
+  if (req.path !== '/api/health') {
+    ensureRuntimeRateLoaded();
+  }
+  next();
+});
 
 app.use((req, res, next) => {
   if (shouldSkipCsrf(req)) return next();
@@ -456,6 +476,7 @@ try {
   require('./routes/daily-sync')(app, pool);
   require('./routes/daily-article')(app, pool);
   require('./routes/admin-settings')(app, pool, requireAdmin);
+  require('./routes/admin-emails')(app, pool);
   require('./routes/outbox-jobs')(app, pool);
   require('./routes/internal-overview')(app, pool);
 
@@ -1680,7 +1701,7 @@ app.use(async (req, res, next) => {
     { route: '/payment', view: 'info/payment', title: '付款方式', key: '/payment', description: 'OHYA2.0 接受 FPS 轉數快及 HSBC 銀行轉帳。落單後 48 小時內提交付款截圖核實。' },
     { route: '/returns', view: 'info/returns', title: '退換須知', key: '/returns', description: 'OHYA2.0 退換貨政策：成人用品衛生性質已拆封不設退換；新品瑕疵、損毀或缺件可於收貨 7 天內聯絡跟進。' },
     { route: '/faq', view: 'info/faq', title: '常見問題', key: '/faq', description: 'OHYA2.0 常見問題：付款方式、送貨時間、運費、保密包裝、退換政策、正貨保證、批發合作。' },
-    { route: '/wholesale', view: 'info/wholesale', title: '批發分銷', key: '/wholesale', description: 'OHYA2.0 批發分銷：日本正貨成人用品 B2B 合作，香港/澳門零售店及網店歡迎查詢。首次合作 50% 訂金，貨到香港收餘額。' },
+    { route: '/wholesale', view: 'info/wholesale', title: '批發分銷', key: '/wholesale', description: 'OHYA2.0 批發分銷：日本正貨成人用品 B2B 合作，一站式訂貨、唔使分開多間供應商、配合唔同 MOQ，香港/澳門零售店及網店歡迎查詢。首次合作 50% 訂金，貨到香港收餘額。' },
     { route: '/contact', view: 'info/contact', title: '聯絡我們', key: '/contact', description: '聯絡 OHYA2.0：WhatsApp +852 9551 4133 或電郵 f.chan@hy-toy.com。香港倉庫 + 東京池袋實店。' },
     { route: '/terms', view: 'info/terms', title: '服務條款', key: '/terms', description: 'OHYA2.0 服務條款：使用本網站購物之條款及細則。' },
     { route: '/privacy', view: 'info/privacy', title: '私隱政策', key: '/privacy', description: 'OHYA2.0 私隱政策：個人資料收集、使用及保障聲明。' },
@@ -1725,6 +1746,7 @@ app.use(async (req, res, next) => {
       { '@type': 'Question', name: '收到貨唔啱用可以退嗎？', acceptedAnswer: { '@type': 'Answer', text: '基於成人用品嘅衛生性質，沒有瑕疵、已拆封或已使用嘅商品不設退貨或退款。如屬新品瑕疵、損毀或缺件，可於收貨 7 天內聯絡我們跟進。' } },
       { '@type': 'Question', name: '你哋嘅貨係咪正貨？', acceptedAnswer: { '@type': 'Answer', text: '本店由日本入口正貨，由香港浩洋商品代理有限公司（Hao Yang HK Intl Co Ltd）營運。我們重視正貨保證，如有疑問歡迎聯絡查證。' } },
       { '@type': 'Question', name: '你哋有冇做批發／分銷？', acceptedAnswer: { '@type': 'Answer', text: '有。我們以批發分銷為主要業務，歡迎香港、澳門等地嘅零售店舖、網店及合資格商戶查詢批發安排。首次合作採用 50% 訂金、貨到香港收餘額後再寄出。' } },
+      { '@type': 'Question', name: '批發落單要唔要分開幾間供應商？有冇最低訂購量（MOQ）？', acceptedAnswer: { '@type': 'Answer', text: '唔使。我們提供一站式訂貨，全線日本正貨可以一次過落單，唔使分開同多間供應商處理，落單、補貨一次搞掂；並可配合唔同 MOQ（最低訂購量），具體要求按貨品而定。' } },
       { '@type': 'Question', name: '飛機杯點揀？', acceptedAnswer: { '@type': 'Answer', text: '揀飛機杯主要考慮三樣：尺寸（細杯、中杯、大杯）、內部結構（直線紋、螺旋紋、仿真黏膜）、軟硬度。另外仲要分清一次性同可重用兩類。新手建議由軟身中尺寸入手，例如 TENGA 或者 Magic Eyes 嘅入門款，配合水性潤滑液使用。' } },
       { '@type': 'Question', name: '潤滑液點揀？水性定矽性好？', acceptedAnswer: { '@type': 'Answer', text: '水性潤滑液最通用：易清洗、唔傷玩具、可配安全套。矽性潤滑液較持久順滑，但一般唔建議配矽膠玩具（長時間接觸可能影響矽膠表面），配矽膠玩具建議用水性。油性潤滑液唔可以配乳膠安全套（油分會令乳膠老化、變脆易穿），亦較難清洗。日本仲有溫熱型、免洗型、高黏度等功能款。' } },
       { '@type': 'Question', name: '日本安全套邊款好？0.01 係咩意思？', acceptedAnswer: { '@type': 'Answer', text: '0.01 指厚度 0.01mm，係現時最薄嘅安全套（Sagami 相模原創）。Okamoto 岡本就有 0.02/0.03。越薄體感越好但價錢越貴。日本尺碼比歐美款細少少，更貼合亞洲人。' } },
@@ -1948,9 +1970,11 @@ app.use(async (req, res, next) => {
   // 購物車頁
   app.get('/cart', async (req, res) => {
     const sessUser = req.session && req.session.userId;
+    const isB2b = !!(req.session && req.session.isB2b);
     const renderOpts = {
       title: '購物車',
-      user: sessUser ? { id: sessUser, isAdmin: req.session.isAdmin } : null,
+      user: sessUser ? { id: sessUser, isAdmin: req.session.isAdmin, isB2b } : null,
+      b2bDepositPct: 50,
       formatPrice: formatPrice,
       paymentInfo: getPaymentInfo(),
       pointsCfg: { enabled: false },

@@ -302,12 +302,19 @@
         return;
       }
       try {
-        await adminApiRequest('/api/admin/users/' + encodeURIComponent(id) + '/password', {
+        const resp = await adminApiRequest('/api/admin/users/' + encodeURIComponent(id) + '/password', {
           method: 'POST',
           json: { new_password: pw },
         });
         setError('');
         if (els.passwordModal) els.passwordModal.classList.add('hidden');
+        if (resp && resp.emailed) {
+          window.alert(resp.emailSent
+            ? '密碼已重設，新密碼已即時寄到用戶電郵。'
+            : '密碼已重設，但寄信失敗（可到「寄信記錄」補寄）。');
+        } else {
+          window.alert('密碼已重設（該用戶未登記電郵，未寄通知）。');
+        }
       } catch (e) {
         setError(e && e.message ? e.message : String(e));
       }

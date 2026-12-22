@@ -252,6 +252,11 @@ function register(app, pool) {
     if (!req.session.isAdmin) return res.status(403).send('沒有權限');
     res.render('admin/layout', { title: '操作日誌', active: 'operation-logs', content: 'operation-logs' });
   });
+  // 寄信記錄（交易電郵寄送結果 + 失敗補寄）— 超管先見到入口
+  app.get('/admin/emails', requireAdminPage(), (req, res) => {
+    if (!req.session.isAdmin) return res.status(403).send('沒有權限');
+    res.render('admin/layout', { title: '寄信記錄', active: 'emails', content: 'emails' });
+  });
 }
 
 register.isAdminSession = isAdminSession;
