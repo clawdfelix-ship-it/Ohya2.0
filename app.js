@@ -88,11 +88,33 @@ app.use(helmet({
 }));
 
 const csrf = require('csurf');
-const csrfProtection = csrf({ cookie: false });
+const cookieParser = require('cookie-parser');
+
+// 共用 secret：session 同 cookie-based CSRF 都用佢。
+const appSecret = process.env.SESSION_SECRET || (
+  process.env.NODE_ENV === 'production' ? crypto.randomBytes(32).toString('hex') : 'dev-secret-change-me'
+);
+
+// CSRF token 改用 cookie-based secret（唔再綁 session）。
+// 原因：session-based csurf 會喺每個「匿名」請求寫 csrfSecret 落 session，
+// 觸發 connect-pg-simple 一次 DB 寫入 → 爬蟲狂掃（首頁/商品頁）會不斷喚醒 Neon。
+// cookie-based 下，匿名訪客嘅 session 維持 uninitialized（saveUninitialized:false），
+// 完全零 DB 寫入；已登入用戶身份照樣用 session，CSRF 驗證改用簽名 cookie（double-submit）。
+const csrfProtection = csrf({
+  cookie: {
+    key: '_csrf',
+    signed: true,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+  },
+});
 function shouldSkipCsrf(req) {
   const m = String(req.method || 'GET').toUpperCase();
   if (m === 'HEAD' || m === 'OPTIONS') return true;
   const p = String(req.path || '');
+  if (p === '/api/health') return true; // 監控探測：唔需要 CSRF，避免建立 session／寫 DB
   if (p.startsWith('/webhooks/')) return true;
   if (p.startsWith('/api/internal/')) return true; // 內部 jobs 用 x-sync-secret 認證，唔使 CSRF token
   if (p.startsWith('/api/agent/')) return true; // 獨立 DB-backed Bearer credential，絕不使用 Admin session
@@ -248,9 +270,6 @@ app.get('/@vite/*', (req, res) => {
 
 // Session configuration
 if (connectionString) {
-  const sessionSecret = process.env.SESSION_SECRET || (
-    process.env.NODE_ENV === 'production' ? crypto.randomBytes(32).toString('hex') : 'dev-secret-change-me'
-  );
   if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
     console.warn('SESSION_SECRET missing in production; using ephemeral secret (sessions will reset on restart)');
   }
@@ -263,7 +282,7 @@ if (connectionString) {
       // 一次，過期判斷不受影響（過期 session 本身唔會被讀取，只係延遲清理）。
       pruneSessionInterval: 1800,
     }),
-    secret: sessionSecret,
+    secret: appSecret,
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -287,6 +306,9 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// cookie-parser：cookie-based CSRF 需要讀「已簽名」cookie 做 double-submit 驗證。
+app.use(cookieParser(appSecret));
 
 app.use((req, res, next) => {
   if (shouldSkipCsrf(req)) return next();
@@ -564,7 +586,37 @@ app.locals.buildFacetClearUrl = require('./utils/productFilters').buildFacetClea
 app.locals.renderGuideContent = require('./utils/guideContent').renderGuideContent;
 
 const categoriesCache = { at: 0, value: null };
-const categoriesCacheTtlMs = 30 * 1000;
+// 分類變化好慢，TTL 由 30 秒拉長到 5 分鐘，令爬蟲重複掃描唔使次次查 DB。
+const categoriesCacheTtlMs = 5 * 60 * 1000;
+
+// 輕量 in-process 查詢快取：同一個 serverless 實例喺 TTL 內重用查詢結果。
+// 爬蟲凌晨大量掃首頁／商品列表／產品頁時，同一實例喺 TTL 內只需查一次 DB，
+// 之後完全零 DB。key 已包含 SQL 文字 + 參數，所以唔同查詢／篩選唔會互撞。
+// 註：只可 cache「與登入身份無關」嘅唯讀查詢（例如產品列表、排行榜）；
+// 同 session／用戶有關嘅查詢（如批發價）一律唔可以入 cache。
+const dbQueryCache = new Map();
+const DB_QUERY_CACHE_MAX = 600;
+function cachedQuery(text, params, ttlMs) {
+  const p = Array.isArray(params) ? params.slice() : (params || []);
+  const key = String(ttlMs) + '|' + text + '|' + JSON.stringify(p);
+  const now = Date.now();
+  const hit = dbQueryCache.get(key);
+  if (hit && now - hit.at < ttlMs) return hit.promise;
+  const promise = pool.query(text, p).catch((err) => {
+    dbQueryCache.delete(key);
+    throw err;
+  });
+  dbQueryCache.set(key, { at: now, promise });
+  if (dbQueryCache.size > DB_QUERY_CACHE_MAX) {
+    const oldest = dbQueryCache.keys().next().value;
+    dbQueryCache.delete(oldest);
+  }
+  return promise;
+}
+
+// 積分設定全局注入用嘅快取（好少改，TTL 5 分鐘），避免每個請求都查一次 DB。
+const pointsCfgCache = { at: 0, value: null };
+const pointsCfgCacheTtlMs = 5 * 60 * 1000;
 
 function getSampleCategoryData() {
   const sampleCategories = getSampleCategories();
@@ -727,8 +779,13 @@ app.use(async (req, res, next) => {
   // 積分 config 全域注入（產品卡/詳情/會員/結帳都要用；失敗用預設唔好阻塞頁面）
   try {
     if (connectionString) {
-      const pointsService = require('./lib/pointsService');
-      res.locals.pointsCfg = await pointsService.loadConfig(pool);
+      const nowCfg = Date.now();
+      if (!pointsCfgCache.value || nowCfg - pointsCfgCache.at > pointsCfgCacheTtlMs) {
+        const pointsService = require('./lib/pointsService');
+        pointsCfgCache.value = await pointsService.loadConfig(pool);
+        pointsCfgCache.at = nowCfg;
+      }
+      res.locals.pointsCfg = pointsCfgCache.value;
     } else {
       res.locals.pointsCfg = null;
     }
@@ -843,7 +900,8 @@ app.use(async (req, res, next) => {
       }
       res.locals.homeModules = homeModules;
 
-      const listResult = await pool.query(
+      // 首頁查詢結果 cache 120 秒：爬蟲同一實例內重掃唔會再打 DB。
+      const listResult = await cachedQuery(
         `SELECT p.id,
                 COALESCE(p.name_zh_hk, p.name) as name,
                 COALESCE(NULLIF(p.description_zh_hk, ''), NULLIF(p.description, '')) as description,
@@ -864,13 +922,15 @@ app.use(async (req, res, next) => {
          WHERE p.status = 'active'
            AND COALESCE(p.name_zh_hk, p.name) NOT ILIKE '%販売終了%'
          ORDER BY p.created_at DESC
-         LIMIT 20`
+         LIMIT 20`,
+        [],
+        120 * 1000
       );
 
       const newProducts = mapRowsToRankingProducts(listResult.rows, { toProxyUrl: app.locals.toProxyUrl });
 
       // 現貨區由即時 SKU 庫存組成，唔需要另建或人手維護分類。
-      const stockResult = await pool.query(
+      const stockResult = await cachedQuery(
         `SELECT p.id,
                 COALESCE(p.name_zh_hk, p.name) as name,
                 COALESCE(NULLIF(p.description_zh_hk, ''), NULLIF(p.description, '')) as description,
@@ -892,12 +952,14 @@ app.use(async (req, res, next) => {
            AND COALESCE(p.name_zh_hk, p.name) NOT ILIKE '%販売終了%'
            AND ${inStockSqlCondition('p')}
          ORDER BY s.total_stock DESC, p.created_at DESC, p.id DESC
-         LIMIT 12`
+         LIMIT 12`,
+        [],
+        120 * 1000
       );
       const inStockProducts = mapRowsToRankingProducts(stockResult.rows, { toProxyUrl: app.locals.toProxyUrl });
 
       // 首頁「新到推介」：跟 mzakka 1789 排行榜頭 6 名（文檔次序）
-      const rankingResult = await pool.query(
+      const rankingResult = await cachedQuery(
         `SELECT p.id,
                 COALESCE(p.name_zh_hk, p.name) as name,
                 COALESCE(NULLIF(p.description_zh_hk, ''), NULLIF(p.description, '')) as description,
@@ -919,7 +981,9 @@ app.use(async (req, res, next) => {
          WHERE p.status = 'active'
            AND COALESCE(p.name_zh_hk, p.name) NOT ILIKE '%販売終了%'
          ORDER BY nar.rank
-         LIMIT 6`
+         LIMIT 6`,
+        [],
+        120 * 1000
       );
 
       const rankingProducts = mapRowsToRankingProducts(rankingResult.rows, { toProxyUrl: app.locals.toProxyUrl });
@@ -929,12 +993,14 @@ app.use(async (req, res, next) => {
       // 最新 3 篇選購指南（首頁 section + 內部連結 SEO）
       let guidePosts = [];
       try {
-        const g = await pool.query(
+        const g = await cachedQuery(
           `SELECT title, slug, excerpt, featured_image, publish_at
              FROM blog_posts
             WHERE status = 'published'
             ORDER BY publish_at DESC NULLS LAST, id DESC
-            LIMIT 3`
+            LIMIT 3`,
+          [],
+          300 * 1000
         );
         guidePosts = g.rows;
       } catch (_) { guidePosts = []; }
@@ -1077,12 +1143,13 @@ app.use(async (req, res, next) => {
         selectedCategory = '特價區';
         selectedCategorySlug = 'storefront-sale';
       } else if (categoryFilter && categoryFilter !== 'all') {
-        const c = await pool.query(
+        const c = await cachedQuery(
           `SELECT id, name, name_zh_hk
            FROM categories
            WHERE slug = $1 AND source = 'storefront'
            LIMIT 1`,
-          [categoryFilter]
+          [categoryFilter],
+          300 * 1000
         );
         if (c.rows[0]) {
           categoryId = Number(c.rows[0].id);
@@ -1140,7 +1207,7 @@ app.use(async (req, res, next) => {
         where += ` AND ${inStockSqlCondition('p')}`;
       }
 
-      const countResult = await pool.query(`SELECT COUNT(*)::int as total FROM products p WHERE ${where}`, params);
+      const countResult = await cachedQuery(`SELECT COUNT(*)::int as total FROM products p WHERE ${where}`, params, 60 * 1000);
       const total = countResult.rows[0] ? Number(countResult.rows[0].total) : 0;
       const totalPages = Math.max(1, Math.ceil(total / perPage));
 
@@ -1177,7 +1244,7 @@ app.use(async (req, res, next) => {
         orderBy = getProductsOrderBy(sort);
       }
 
-      const listResult = await pool.query(
+      const listResult = await cachedQuery(
         `SELECT p.id,
                 COALESCE(p.name_zh_hk, p.name) as name,
                 COALESCE(NULLIF(p.description_zh_hk, ''), NULLIF(p.description, '')) as description,
@@ -1226,7 +1293,8 @@ app.use(async (req, res, next) => {
          WHERE ${where}
          ORDER BY ${orderBy}
          LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
-        [...params, perPage, offset]
+        [...params, perPage, offset],
+        60 * 1000
       );
 
       const products = listResult.rows.map(r =>
@@ -1236,11 +1304,13 @@ app.use(async (req, res, next) => {
       // 價格滑桿上下限：用 active 商品 p95（去掉幾十萬離群值），取齊頭 500
       let priceBounds = { min: 0, max: 10000 };
       try {
-        const pb = await pool.query(
+        const pb = await cachedQuery(
           `SELECT COALESCE(MIN(price),0)::float AS lo,
                   COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY price),
                            MAX(price), 0)::float AS hi
-             FROM products WHERE status='active'`
+             FROM products WHERE status='active'`,
+          [],
+          300 * 1000
         );
         const hi = Math.ceil((Number(pb.rows[0].hi) || 0) / 500) * 500;
         priceBounds = { min: 0, max: Math.max(500, hi) };
@@ -1485,7 +1555,7 @@ app.use(async (req, res, next) => {
         });
       }
 
-      const result = await pool.query(
+      const result = await cachedQuery(
         `SELECT p.id,
                 p.slug,
                 COALESCE(p.name_zh_hk, p.name) as name,
@@ -1510,14 +1580,15 @@ app.use(async (req, res, next) => {
          WHERE p.id = $1 AND p.status = 'active'
            AND COALESCE(p.name_zh_hk, p.name) NOT ILIKE '%販売終了%'
          LIMIT 1`,
-        [id]
+        [id],
+        60 * 1000
       );
 
       if (!result.rows[0]) return res.redirect('/products');
 
       const productRow = result.rows[0];
       const product = mapDbProductToStorefrontProduct(productRow, { toProxyUrl: app.locals.toProxyUrl });
-      const sectionsResult = await pool.query(
+      const sectionsResult = await cachedQuery(
         `SELECT section_type,
                 title,
                 sort_order,
@@ -1528,7 +1599,8 @@ app.use(async (req, res, next) => {
          FROM mzakka_product_sections
          WHERE product_id = $1
          ORDER BY sort_order ASC, id ASC`,
-        [id]
+        [id],
+        300 * 1000
       );
       product.sections = (sectionsResult.rows || []).map((row) => ({
         sectionType: row.section_type ? String(row.section_type) : 'content',
@@ -1549,7 +1621,7 @@ app.use(async (req, res, next) => {
         if (hydrated) product.description = hydrated;
       } catch (_) {}
 
-      const relatedResult = await pool.query(
+      const relatedResult = await cachedQuery(
         `SELECT p.id,
                 COALESCE(p.name_zh_hk, p.name) as name,
                 COALESCE(NULLIF(p.description_zh_hk, ''), NULLIF(p.description, '')) as description,
@@ -1573,7 +1645,8 @@ app.use(async (req, res, next) => {
            AND p.id <> $2
          ORDER BY p.created_at DESC
          LIMIT 4`,
-        [result.rows[0].category_id, id]
+        [result.rows[0].category_id, id],
+        60 * 1000
       );
 
       const relatedProducts = relatedResult.rows.map(r =>
@@ -1581,13 +1654,14 @@ app.use(async (req, res, next) => {
       );
 
       // JAN code（等同 product_skus.barcode）：前台產品頁顯示，方便客人掃碼對貨。
-      const janResult = await pool.query(
+      const janResult = await cachedQuery(
         `SELECT DISTINCT barcode
            FROM product_skus
           WHERE product_id = $1 AND is_active = true
             AND barcode IS NOT NULL AND barcode <> ''
           ORDER BY barcode`,
-        [id]
+        [id],
+        60 * 1000
       );
       product.janCodes = janResult.rows
         .map((row) => (row && row.barcode != null ? String(row.barcode).trim() : ''))
@@ -1612,14 +1686,15 @@ app.use(async (req, res, next) => {
       // 相關指南：article_products 表搵呢個產品寫過嘅文章
       let relatedGuides = [];
       try {
-        const gr = await pool.query(
+        const gr = await cachedQuery(
           `SELECT bp.title, bp.slug, bp.excerpt, bp.featured_image, bp.publish_at
              FROM article_products ap
              JOIN blog_posts bp ON bp.id = ap.blog_post_id
             WHERE ap.product_id = $1 AND bp.status = 'published'
             ORDER BY ap.written_at DESC
             LIMIT 4`,
-          [id]
+          [id],
+          300 * 1000
         );
         relatedGuides = gr.rows;
       } catch (e) {

@@ -150,10 +150,39 @@ module.exports = function registerMzakkaSyncRoutes(app, pool) {
 
   // 純匯入端點：只做 upsert、唔爬網。畀本機長時間爬好嘅細批上傳，
   // 避開 serverless 爬網 timeout。需要有效 sync secret。
+  // 記錄邊個 call 緊 mzakka-import：user-agent + IP（含 X-Forwarded-For 原字串）
+  // + referer/origin + runId。輸出喺 Vercel function log，方便查不規律 call 嘅來源。
+  function describeImportCaller(req) {
+    const xff = req.get('x-forwarded-for') || '';
+    const ip = (xff.split(',')[0] || '').trim()
+      || req.get('x-real-ip')
+      || (req.socket && req.socket.remoteAddress)
+      || '';
+    const body = req.body || {};
+    return {
+      ip,
+      xff,
+      userAgent: req.get('user-agent') || '',
+      referer: req.get('referer') || '',
+      origin: req.get('origin') || '',
+      runId: req.get('x-sync-run-id') || body.runId || null,
+    };
+  }
+
   async function handleInternalImport(req, res) {
     if (!ensureInternalSyncAuthorized(req, res)) return;
     if (!ensurePool(res)) return;
     try {
+      const caller = describeImportCaller(req);
+      console.log('[mzakka-import][caller] ' + JSON.stringify({
+        at: new Date().toISOString(),
+        ip: caller.ip,
+        xff: caller.xff,
+        ua: caller.userAgent,
+        referer: caller.referer,
+        origin: caller.origin,
+        runId: caller.runId,
+      }));
       const body = req.body || {};
       const records = Array.isArray(body.records) ? body.records.filter(Boolean) : [];
       const batchSize = Number(body.batchSize) > 0 ? Number(body.batchSize) : 100;

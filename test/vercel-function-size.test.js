@@ -14,7 +14,7 @@ test('Vercel function excludes CDN-hosted images and ExcelJS browser bundles', (
   assert.ok(patterns.includes('node_modules/exceljs/dist/**'), 'ExcelJS browser bundles must stay out of the serverless function');
   assert.ok(config.builds.some(build => build.src === 'public/**/*' && build.use === '@vercel/static'));
   assert.ok(config.routes.some(route => route.src === '/images/(.*)' && route.dest === '/public/images/$1'));
-  assert.equal(config.crons.length, 6);
+  assert.equal(config.crons.length, 5);
 });
 
 test('order workbook loads the Node.js ExcelJS entry point', () => {

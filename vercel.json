@@ -47,6 +47,17 @@
     }
   ],
   "routes": [
+    { "src": "/index\\.php", "status": 410 },
+    { "src": "/image/cache/(.*)", "status": 410 },
+    { "src": "/catalog/(.*)", "status": 410 },
+    { "src": "/catalog", "status": 410 },
+    { "src": "/(wp-admin|wp-content|wp-includes|wp-json)/(.*)", "status": 404 },
+    { "src": "/wp-login\\.php", "status": 404 },
+    { "src": "/wp-config\\.php", "status": 404 },
+    { "src": "/xmlrpc\\.php", "status": 404 },
+    { "src": "/(phpmyadmin|pma|cgi-bin|vendor|telescope|boaform)/(.*)", "status": 404 },
+    { "src": "/(phpinfo|info|admin|config|install|setup|shell|db|sql)\\.php", "status": 404 },
+    { "src": "/\\.(env|git|svn|aws|ssh|DS_Store|htaccess|htpasswd)(.*)", "status": 404 },
     {
       "src": "/(.*)",
       "has": [{ "type": "host", "value": "^(?:(?:www\\.)?ohyagroups\\.net|ohyagroups\\.com)$" }],
