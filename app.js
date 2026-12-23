@@ -258,17 +258,34 @@ app.use((req, res, next) => {
   next();
 });
 
-// 臨時擋爬蟲：UA 明顯唔係瀏覽器／搜尋引擎（python-requests、curl、Go-http-client、
+// 擋爬蟲：UA 明顯唔係瀏覽器／搜尋引擎（python-requests、curl、Go-http-client、
 // Scrapy、axios…）就直接 410。呢步放喺「查 DB 之前」，所以唔會喚醒 Neon。
 // Googlebot／Bingbot／社交預覽 bot 一律唔會用呢啲 UA，唔會被擋。
 const SCRAPER_UA_RE = /(python-requests|python-urllib|aiohttp|httpx|scrapy|curl\/|wget\/|go-http-client|java\/|libwww|okhttp|axios\/|node-fetch|guzzle|httpclient)/i;
+// 非必要 SEO／購物／反向連結爬蟲：實測佢哋不停枚舉唔同嘅 /product/<id>，每次首見都
+// 唔會 cache，令 function 每 1–3 分鐘查一次 DB，keep 住喚醒 Neon。呢啲 UA 唔會為網店
+// 帶嚟真實生意，一次過擋。Googlebot／Bingbot／Googlebot-Image／meta／Apple 預覽全部唔喺名單。
+const NONESSENTIAL_BOT_UA_RE = /(serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot)/i;
 app.use((req, res, next) => {
   const method = String(req.method || 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD') {
     const p = String(req.path || '');
-    if (!p.startsWith('/api/') && !p.startsWith('/webhooks/') && SCRAPER_UA_RE.test(req.get('user-agent') || '')) {
+    const ua = req.get('user-agent') || '';
+    if (!p.startsWith('/api/') && !p.startsWith('/webhooks/') && (SCRAPER_UA_RE.test(ua) || NONESSENTIAL_BOT_UA_RE.test(ua))) {
       return res.status(410).type('text/plain').send('Gone');
     }
+  }
+  next();
+});
+
+// 舊站圖片路徑（/image/catalog/product/...、/image/<vendor>/...）已經唔存在，但
+// Googlebot-Image 仲喺度爬，每次都會跌落下面 storefront DB middleware（積分／分類）→ 無謂
+// 喚醒 Neon。圖片 proxy 真正 route 只認 32 位 hex（/image/:hash）；其餘 /image/* 一律 410。
+const IMAGE_HASH_RE = /^[a-f0-9]{32}$/i;
+app.use((req, res, next) => {
+  const p = String(req.path || '');
+  if (p.startsWith('/image/') && !IMAGE_HASH_RE.test(p.slice('/image/'.length))) {
+    return res.status(410).type('text/plain').send('Gone');
   }
   next();
 });
