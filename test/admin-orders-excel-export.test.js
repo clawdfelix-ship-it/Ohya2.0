@@ -136,7 +136,7 @@ test('order export has a protected single-order route and visible UI buttons', (
   const view = fs.readFileSync(path.join(__dirname, '..', 'views', 'admin', 'orders.ejs'), 'utf8');
   const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin', 'orders.js'), 'utf8');
   assert.match(view, /id="orders-export"/);
-  assert.match(js, /一鍵匯出 Excel/);
+  assert.match(js, /匯出已選訂單 Excel/);
   assert.match(js, /export\.xlsx/);
 });
 

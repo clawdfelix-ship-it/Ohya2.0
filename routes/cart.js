@@ -5,8 +5,14 @@ module.exports = function(app, pool, requireAuth) {
     try {
       const userId = req.session.userId;
 
+      // B2B 客戶以批發價顯示／結帳（無批發價則回退零售價），與商品頁一致。
+      const isB2b = !!(req.session && req.session.isB2b);
+      const priceExpr = isB2b
+        ? `(COALESCE((SELECT MIN(ps.wholesale_price_hkd) FROM product_skus ps WHERE ps.product_id = p.id AND ps.is_active = true AND ps.wholesale_price_hkd IS NOT NULL), p.price) * 100)::int`
+        : `(p.price * 100)::int`;
+
       const result = await pool.query(`
-        SELECT ci.*, p.name, (p.price * 100)::int AS price, p.image_url, p.slug
+        SELECT ci.*, p.name, ${priceExpr} AS price, p.image_url, p.slug
         FROM cart_items ci
         JOIN products p ON ci.product_id = p.id
         WHERE ci.user_id = $1

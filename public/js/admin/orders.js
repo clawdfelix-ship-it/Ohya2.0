@@ -682,6 +682,66 @@
         ])
       : null;
 
+    // ---- 客戶資料（可編輯）----
+    const contactNameInput = el('input', { class: 'admin-input', value: order.contact_name || '', placeholder: '收貨人姓名' });
+    const contactPhoneInput = el('input', { class: 'admin-input', value: order.contact_phone || '', placeholder: '聯絡電話' });
+    const contactEmailInput = el('input', { class: 'admin-input', type: 'email', value: order.contact_email || '', placeholder: 'Email（可留空）' });
+    const districtInput = el('input', { class: 'admin-input', value: order.district || '', placeholder: '地區（可留空）' });
+    const contactAddressInput = el('textarea', { class: 'admin-input', rows: '2', placeholder: '收貨地址' }, [order.contact_address || '']);
+    const noteInput = el('textarea', { class: 'admin-input', rows: '2', placeholder: '訂單備註（可留空）' }, [order.note || '']);
+
+    const saveContactBtn = el('button', {
+      class: 'admin-btn',
+      type: 'button',
+      text: '儲存客戶資料',
+      onclick: async () => {
+        saveContactBtn.disabled = true;
+        try {
+          await adminApiRequest('/api/admin/orders/' + encodeURIComponent(id) + '/contact', {
+            method: 'PUT',
+            json: {
+              contact_name: contactNameInput.value,
+              contact_phone: contactPhoneInput.value,
+              contact_email: contactEmailInput.value,
+              contact_address: contactAddressInput.value,
+              district: districtInput.value,
+              note: noteInput.value,
+            },
+          });
+          await loadOrders();
+          await openOrder(id);
+          showSuccess(els.detail, '客戶資料已更新');
+        } catch (e) {
+          setError(e && e.message ? e.message : String(e));
+        } finally {
+          saveContactBtn.disabled = false;
+        }
+      },
+    });
+
+    const contactBox = el('div', { class: 'space-y-2 rounded-lg border border-gray-200 bg-gray-50/60 p-3' }, [
+      el('div', { class: 'font-bold', text: '客戶資料（可編輯）' }),
+      el('label', { class: 'block text-sm' }, [
+        el('div', { class: 'mb-1 text-gray-500', text: '收貨人姓名' }), contactNameInput,
+      ]),
+      el('label', { class: 'block text-sm' }, [
+        el('div', { class: 'mb-1 text-gray-500', text: '聯絡電話' }), contactPhoneInput,
+      ]),
+      el('label', { class: 'block text-sm' }, [
+        el('div', { class: 'mb-1 text-gray-500', text: 'Email' }), contactEmailInput,
+      ]),
+      el('label', { class: 'block text-sm' }, [
+        el('div', { class: 'mb-1 text-gray-500', text: '地區' }), districtInput,
+      ]),
+      el('label', { class: 'block text-sm' }, [
+        el('div', { class: 'mb-1 text-gray-500', text: '收貨地址' }), contactAddressInput,
+      ]),
+      el('label', { class: 'block text-sm' }, [
+        el('div', { class: 'mb-1 text-gray-500', text: '訂單備註' }), noteInput,
+      ]),
+      saveContactBtn,
+    ]);
+
     els.detail.textContent = '';
     els.detail.appendChild(el('div', { class: 'space-y-2' }, [
       el('div', { class: 'font-bold', text: `訂單 #${order.id}` }),
@@ -699,6 +759,7 @@
       el('div', { text: `金額：${money(order.total_amount)}` }),
       el('div', { text: `狀態：${statusLabel[order.status] || order.status}` }),
       el('div', { text: paymentStatusText ? `付款狀態：${paymentStatusText}` : '付款狀態：' }),
+      contactBox,
       el('div', { class: 'grid gap-2' }, [
         el('label', { class: 'text-sm' }, [el('div', { class: 'mb-1', text: '狀態' }), statusSelect]),
         el('label', { class: 'text-sm' }, [el('div', { class: 'mb-1', text: '物流單號' }), trackingInput]),

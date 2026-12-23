@@ -135,9 +135,24 @@
           </span>
         </div>
         <div class="flex justify-between items-center border-t border-ink-700 pt-3">
-          <span class="text-xl font-bold text-white">而家需付款</span>
+          <span class="text-xl font-bold text-white"><%= (user && user.isB2b) ? '訂單總額（批發價）' : '而家需付款' %></span>
           <span class="text-2xl font-bold text-gold" id="total-price">HK$0</span>
         </div>
+
+        <%# B2B：結帳前顯示需付訂金（下單付 50%），餘額貨到香港收 %>
+        <% if (user && user.isB2b) { %>
+        <div id="b2b-deposit-box" class="mt-3 rounded-xl border border-gold/40 bg-wine/10 p-3 text-sm">
+          <p class="mb-2 font-bold text-gold-light">批發客戶付款安排</p>
+          <div class="flex justify-between">
+            <span class="text-gray-300">訂金（<%= (typeof b2bDepositPct !== 'undefined' && b2bDepositPct) || 50 %>%）</span>
+            <span class="font-bold text-gold" id="b2b-deposit-price">HK$0</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-300">餘額（貨到香港收）</span>
+            <span class="font-bold text-white" id="b2b-balance-price">HK$0</span>
+          </div>
+        </div>
+        <% } %>
       </div>
 
       <div class="mt-5 rounded-xl bg-ink-800 p-4">
@@ -259,6 +274,9 @@
 
     // 指定客戶會員優惠（寫死電郵，後端 render 入 JS）；單位與 cart total 一致：仙
     const COUPON_PCT = <%- (typeof couponPct !== 'undefined' && couponPct) || 0 %>;
+    // B2B：結帳前顯示需付訂金（按批發價計算）；非 B2B 則為 0
+    const IS_B2B = <%= (user && user.isB2b) ? 'true' : 'false' %>;
+    const B2B_DEPOSIT_PCT = <%- (typeof b2bDepositPct !== 'undefined' && b2bDepositPct) || 0 %>;
     let couponDiscount = 0;
     let subtotalCents = 0;
 
@@ -288,6 +306,16 @@
       const payableCents = subtotalCents - couponDiscount - codeCouponCents - pointsDiscount * 100;
       const totalEl = document.getElementById('total-price');
       if (totalEl) totalEl.textContent = formatPriceValue(payableCents);
+
+      // B2B：訂金 = 應付總額的 50%，餘額貨到香港收
+      if (IS_B2B && B2B_DEPOSIT_PCT > 0) {
+        const depositCents = Math.round(payableCents * B2B_DEPOSIT_PCT / 100);
+        const balanceCents = payableCents - depositCents;
+        const depEl = document.getElementById('b2b-deposit-price');
+        const balEl = document.getElementById('b2b-balance-price');
+        if (depEl) depEl.textContent = formatPriceValue(depositCents);
+        if (balEl) balEl.textContent = formatPriceValue(balanceCents);
+      }
     }
 
     function calcPointsDiscount() {

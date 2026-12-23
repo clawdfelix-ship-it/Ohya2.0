@@ -8,6 +8,7 @@
  *   DELETE /api/admin/orders/:id/items/:itemId  刪除商品行
  *   POST /api/admin/orders/:id/split            分單（開獨立新訂單）
  *   GET  /api/admin/orders/:id/relations        關聯分單清單
+ *   PUT  /api/admin/orders/:id/contact          編輯客戶資料（收貨聯絡資訊）
  *
  * 規則：
  *   - 全部喺 transaction 內做，改完重算全單金額
@@ -678,6 +679,111 @@ module.exports = function (app, pool) {
       } catch (err) {
         console.error(err);
         res.status(500).json({ error: '載入關聯失敗' });
+      }
+    }
+  );
+
+  /* ----------------------------------------------------------------------
+     編輯客戶資料（收貨聯絡資訊）
+     body: { contact_name, contact_phone, contact_email, contact_address, district, note }
+  ---------------------------------------------------------------------- */
+  app.put(
+    '/api/admin/orders/:id/contact',
+    requirePermission('orders:write'),
+    async (req, res) => {
+      const client = await pool.connect();
+      try {
+        const orderId = parseInt(req.params.id, 10);
+        if (!Number.isInteger(orderId)) {
+          return res.status(400).json({ error: '訂單編號唔正確' });
+        }
+
+        const toStr = (v) => (v == null ? '' : String(v).trim());
+        const contactName = toStr(req.body.contact_name);
+        const contactPhone = toStr(req.body.contact_phone);
+        const contactEmail = toStr(req.body.contact_email);
+        const contactAddress = toStr(req.body.contact_address);
+        const district = toStr(req.body.district);
+        const note = req.body.note == null ? '' : String(req.body.note);
+
+        if (!contactName) return res.status(400).json({ error: '收貨人姓名唔可以空白' });
+        if (contactName.length > 100) {
+          return res.status(400).json({ error: '姓名長度唔可以超過 100 字' });
+        }
+        if (contactPhone.length > 20) {
+          return res.status(400).json({ error: '電話長度唔可以超過 20 字' });
+        }
+        if (contactEmail.length > 100) {
+          return res.status(400).json({ error: 'Email 長度唔可以超過 100 字' });
+        }
+        if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+          return res.status(400).json({ error: 'Email 格式唔正確' });
+        }
+        if (!contactAddress) return res.status(400).json({ error: '收貨地址唔可以空白' });
+        if (district.length > 50) {
+          return res.status(400).json({ error: '地區長度唔可以超過 50 字' });
+        }
+
+        await client.query('BEGIN');
+
+        const or = await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [orderId]);
+        if (!or.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ error: '訂單不存在' });
+        }
+        const before = or.rows[0];
+
+        const next = {
+          contact_name: contactName,
+          contact_phone: contactPhone,
+          contact_email: contactEmail || null,
+          contact_address: contactAddress,
+          district: district || null,
+          note: note || null,
+        };
+        await client.query(
+          `UPDATE orders
+             SET contact_name=$1, contact_phone=$2, contact_email=$3,
+                 contact_address=$4, district=$5, note=$6, updated_at=NOW()
+           WHERE id=$7`,
+          [
+            next.contact_name,
+            next.contact_phone,
+            next.contact_email,
+            next.contact_address,
+            next.district,
+            next.note,
+            orderId,
+          ]
+        );
+
+        await logEdit(
+          client,
+          orderId,
+          'update_contact',
+          {
+            from: {
+              contact_name: before.contact_name,
+              contact_phone: before.contact_phone,
+              contact_email: before.contact_email,
+              contact_address: before.contact_address,
+              district: before.district,
+              note: before.note,
+            },
+            to: next,
+          },
+          req.session.userId
+        );
+
+        await client.query('COMMIT');
+        const result = await client.query('SELECT * FROM orders WHERE id=$1', [orderId]);
+        res.json({ success: true, order: result.rows[0] });
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error(err);
+        res.status(500).json({ error: '更新客戶資料失敗' });
+      } finally {
+        client.release();
       }
     }
   );
