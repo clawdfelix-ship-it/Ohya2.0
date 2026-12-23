@@ -253,7 +253,23 @@ app.use(express.urlencoded({ extended: true }));
 // capture routing details. Helps debug 500-on-prod where runtime logs
 // are Pro-plan gated. Remove after root cause is found.
 app.use((req, res, next) => {
-  console.error('[req]', req.method, 'path=', req.path, 'url=', req.url, 'orig=', req.originalUrl, 'baseUrl=', req.baseUrl);
+  // 加埋 UA：而家查出邊個 crawler 喺度枚舉 /product/<id>，靠 UA 先分到係邊隻 bot。
+  console.error('[req]', req.method, 'path=', req.path, 'url=', req.url, 'ua=', req.get('user-agent') || '', 'baseUrl=', req.baseUrl);
+  next();
+});
+
+// 臨時擋爬蟲：UA 明顯唔係瀏覽器／搜尋引擎（python-requests、curl、Go-http-client、
+// Scrapy、axios…）就直接 410。呢步放喺「查 DB 之前」，所以唔會喚醒 Neon。
+// Googlebot／Bingbot／社交預覽 bot 一律唔會用呢啲 UA，唔會被擋。
+const SCRAPER_UA_RE = /(python-requests|python-urllib|aiohttp|httpx|scrapy|curl\/|wget\/|go-http-client|java\/|libwww|okhttp|axios\/|node-fetch|guzzle|httpclient)/i;
+app.use((req, res, next) => {
+  const method = String(req.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') {
+    const p = String(req.path || '');
+    if (!p.startsWith('/api/') && !p.startsWith('/webhooks/') && SCRAPER_UA_RE.test(req.get('user-agent') || '')) {
+      return res.status(410).type('text/plain').send('Gone');
+    }
+  }
   next();
 });
 
@@ -321,6 +337,13 @@ function shouldSkipRuntimeRate(p) {
     || p === '/api/health/full'
     || p.startsWith('/api/health/')
     || p.startsWith('/api/internal/')
+    // 前台事件收集：fail-open 只寫 analytics，唔需要匯率／積分／分類（避免無謂 DB 查詢）。
+    || p.startsWith('/api/analytics/')
+    // 舊站殘留路徑（Shopify／EC-CUBE）：一律 404/410，冇 route，唔應該觸發 storefront DB middleware。
+    || p.startsWith('/cdn/')
+    || p.startsWith('/upload/')
+    || p.startsWith('/collections/')
+    || p === '/collections'
     // CSP 報告 POST：只 log + 204，唔渲染頁面，唔需要匯率／積分／分類。
     // 唔跳過嘅話，下面 points config + categories middleware 會每小時喚醒 Neon 查 DB。
     || p === cspReportPath;
