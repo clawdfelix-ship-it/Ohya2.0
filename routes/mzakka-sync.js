@@ -169,18 +169,7 @@ module.exports = function registerMzakkaSyncRoutes(app, pool) {
     };
   }
 
-  // 截斷匿名／預設 UA 嘅濫叫（唔會查 DB）：Node 內建 fetch 預設 UA 就係 "node"，
-  // 空 UA 亦係常見掃描器。正常同步客戶端會帶自訂 UA，故此唔受影響。
-  // （edge 層 vercel.json 亦有同樣嘅 UA=node 攔截，呢層係兜底。）
-  function isDefaultOrMissingUserAgent(req) {
-    const ua = String(req.get('user-agent') || '').trim().toLowerCase();
-    return ua === '' || ua === 'node' || ua === 'node-fetch';
-  }
-
   async function handleInternalImport(req, res) {
-    if (isDefaultOrMissingUserAgent(req)) {
-      return res.status(403).json({ ok: false, error: 'blocked: missing or default user-agent' });
-    }
     if (!ensureInternalSyncAuthorized(req, res)) return;
     if (!ensurePool(res)) return;
     try {

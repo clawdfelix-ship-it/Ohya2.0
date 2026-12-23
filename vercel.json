@@ -60,13 +60,7 @@
     { "src": "/\\.(env|git|svn|aws|ssh|DS_Store|htaccess|htpasswd)(.*)", "status": 404 },
     { "src": "/healthz", "status": 404 },
     { "src": "/health", "status": 404 },
-    { "src": "/api/health/full", "status": 404 },
     { "src": "/api/health/(.+)", "status": 404 },
-    {
-      "src": "/api/internal/jobs/mzakka-import",
-      "has": [{ "type": "header", "key": "user-agent", "value": "node" }],
-      "status": 403
-    },
     {
       "src": "/(.*)",
       "has": [{ "type": "host", "value": "^(?:(?:www\\.)?ohyagroups\\.net|ohyagroups\\.com)$" }],

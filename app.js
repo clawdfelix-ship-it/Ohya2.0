@@ -792,8 +792,11 @@ app.use(async (req, res, next) => {
   res.locals.currentPath = req.path || '';
 
   // 積分 config 全域注入（產品卡/詳情/會員/結帳都要用；失敗用預設唔好阻塞頁面）
+  // health 探測（/api/health 同別名）同內建 jobs（/api/internal/*）唔使 storefront
+  // 嘅積分 config，直接跳過 DB 以免白白喚醒 Neon。
+  const skipStorefrontDb = shouldSkipRuntimeRate(req.path);
   try {
-    if (connectionString) {
+    if (connectionString && !skipStorefrontDb) {
       const nowCfg = Date.now();
       if (!pointsCfgCache.value || nowCfg - pointsCfgCache.at > pointsCfgCacheTtlMs) {
         const pointsService = require('./lib/pointsService');
@@ -820,7 +823,7 @@ app.use(async (req, res, next) => {
   res.locals.selectedCategorySlug = 'all';
   res.locals.q = '';
 
-  if (!connectionString) {
+  if (!connectionString || skipStorefrontDb) {
     const sampleCategoryData = getSampleCategoryData();
     res.locals.categories = sampleCategoryData.flat;
     res.locals.categoriesTree = sampleCategoryData.tree;
