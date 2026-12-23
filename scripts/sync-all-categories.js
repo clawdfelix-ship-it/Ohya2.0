@@ -93,6 +93,9 @@ function createUpload(config, secret, runId) {
             headers: {
               'x-sync-secret': secret,
               'Content-Type': 'application/json',
+              // 自訂 UA：server 端（連 edge）會封鎖預設嘅 "node" UA，避免匿名人/濫叫。
+              // 呢個 UA 等同向 server 表明身分，正常同步唔會受影響。
+              'User-Agent': 'ohya-mzakka-sync/1.0',
               // 同一輪所有 batch 共用同一個 run id，令 server 守衛當佢哋係同一輪
               // （唔會因為 6 小時守衛而封鎖同一輪嘅後續 batch）。
               ...(runId ? { 'x-sync-run-id': runId } : {}),

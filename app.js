@@ -298,10 +298,19 @@ if (connectionString) {
 }
 
 // 匯率延後載入：喺第一個「非 health」請求時先查一次 app_settings（memoize）。
-// 跳過 /api/health，避免監控探測喚醒 Neon；fire-and-forget 唔阻塞請求
-// （同原本開機 IIFE 一樣係 best-effort，稍後生效）。
+// 跳過 health 探測（/api/health 同各種別名，避免監控探測喚醒 Neon）同內建 jobs
+// （/api/internal/*：用 x-sync-secret 自己認證、自己有 DB 工作，唔使 storefront 匯率）。
+// fire-and-forget 唔阻塞請求（同原本開機 IIFE 一樣係 best-effort，稍後生效）。
+function shouldSkipRuntimeRate(p) {
+  return p === '/api/health'
+    || p === '/healthz'
+    || p === '/health'
+    || p === '/api/health/full'
+    || p.startsWith('/api/health/')
+    || p.startsWith('/api/internal/');
+}
 app.use((req, res, next) => {
-  if (req.path !== '/api/health') {
+  if (!shouldSkipRuntimeRate(req.path)) {
     ensureRuntimeRateLoaded();
   }
   next();
@@ -467,6 +476,12 @@ app.get('/api/health', (req, res) => {
   }
   res.json({ status: 'ok', message: 'Mzakka E-Commerce API is running' });
 });
+
+// 非正式 health 別名：直接 404，唔好跌落去頁面 middleware（points config）而查 DB。
+// 主要係擋外部 uptime 監控亂掃常見 path，避免白白喚醒 Neon。
+for (const healthAlias of ['/healthz', '/health', '/api/health/full']) {
+  app.get(healthAlias, (req, res) => res.status(404).json({ status: 'not_found' }));
+}
 
 // Test route to confirm routing works
 app.get('/test/health', (req, res) => {
