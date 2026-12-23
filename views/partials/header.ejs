@@ -43,11 +43,8 @@
             <span>購物車</span>
             <span class="rounded-full bg-wine px-2 py-0.5 text-[10px] font-bold text-white" id="cart-count">0</span>
           </a>
-          <% if (user) { %>
-            <a href="/account" class="hidden sm:inline font-medium text-gray-300 hover:text-gold-light">會員中心</a>
-          <% } else { %>
-            <a href="/login" class="hidden sm:inline font-medium text-gray-300 hover:text-gold-light"><%= t('nav.login') %></a>
-          <% } %>
+          <%# 會員／登入連結：storefront 頁係匿名 shell，真實登入身份由 session-hydrate.js 補 %>
+          <a href="/login" data-nav-auth class="hidden sm:inline font-medium text-gray-300 hover:text-gold-light"><span data-nav-auth-label><%= t('nav.login') %></span></a>
         </div>
       </div>
     </div>
@@ -76,11 +73,10 @@
         </div>
 
         <div class="border-b border-ink-700 px-3 py-3">
-          <% if (typeof user !== 'undefined' && user) { %>
-            <a href="/account" class="mb-2 flex items-center justify-between rounded-2xl border border-gold/40 bg-gold/10 px-3 py-3 text-sm font-bold text-gold-light">
-              <span>👤 會員中心</span>
-            </a>
-          <% } %>
+          <%# 會員捷徑：匿名 shell 預設隱藏，session-hydrate.js 確認登入後先顯示 %>
+          <a href="/account" data-nav-auth-drawer style="display:none" class="mb-2 flex items-center justify-between rounded-2xl border border-gold/40 bg-gold/10 px-3 py-3 text-sm font-bold text-gold-light">
+            <span>👤 會員中心</span>
+          </a>
           <a href="/products?page=1" class="flex items-center justify-between rounded-2xl border border-ink-600 px-3 py-3 text-sm font-semibold text-gray-200">
             <span>全部商品</span>
           </a>
@@ -98,6 +94,8 @@
   <script src="/js/interactions.js" defer></script>
   <script src="/js/search-autocomplete.js" defer></script>
   <script src="/js/storefront-analytics.js" defer></script>
+  <%# 匿名 shell hydration：補返登入狀態／CSRF token／批發價（見 public/js/session-hydrate.js） %>
+  <script src="/js/session-hydrate.js" defer></script>
   <%# GA4（流量層）：Measurement ID 由 server 注入；未設定就完全唔輸出 %>
   <%- include('ga4-init') %>
   <%# Consent manager 必須喺 ga4.js 之前載入（ga4.js 靠佢決定係咪載入 gtag.js） %>

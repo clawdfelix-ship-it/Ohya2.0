@@ -946,6 +946,33 @@ module.exports = function(app, pool) {
     }
   });
 
+  // 產品批發價範圍（HKD + 日元成本）：只限 B2B／管理員。
+  // 產品頁而家係 CDN 匿名 shell，批發價唔可以 server-render（否則會被邊緣快取洩漏畀匿名客），
+  // 所以由 public/js/session-hydrate.js 確認登入身份之後先 call 呢個 endpoint 補返。
+  app.get('/api/products/:id/wholesale', requireAuth, async (req, res) => {
+    try {
+      if (!(req.session.isB2b || req.session.isAdmin)) {
+        return res.status(403).json({ error: '沒有權限' });
+      }
+      const id = parseInt(req.params.id, 10);
+      if (!Number.isInteger(id)) return res.status(400).json({ error: '參數錯誤' });
+      const r = await pool.query(
+        `SELECT MIN(wholesale_price_hkd) AS min_w,
+                MAX(wholesale_price_hkd) AS max_w,
+                MIN(cost_price_jpy)      AS min_jpy,
+                MAX(cost_price_jpy)      AS max_jpy
+           FROM product_skus
+          WHERE product_id = $1 AND is_active = true AND wholesale_price_hkd IS NOT NULL`,
+        [id]
+      );
+      res.set('Cache-Control', 'no-store');
+      res.json(r.rows[0] || null);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: '服務器錯誤' });
+    }
+  });
+
   // Admin: get all pending reviews
   app.get('/api/admin/reviews/pending', requirePermission('catalog:write'), async (req, res) => {
     try {

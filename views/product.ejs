@@ -25,7 +25,7 @@
     }
   </style>
 </head>
-<body class="mz-body min-h-screen text-gray-200" data-logged-in="<%= user ? '1' : '0' %>" data-analytics-page="product" data-analytics-product-id="<%= product.id %>" data-analytics-category="<%= product.category || '' %>">
+<body class="mz-body min-h-screen text-gray-200" data-logged-in="0" data-analytics-page="product" data-analytics-product-id="<%= product.id %>" data-analytics-category="<%= product.category || '' %>">
 
   <%- include('partials/age-modal') %>
 
@@ -124,21 +124,9 @@
               <span class="text-gold font-bold">可獲積分：<%= pointsForDisplay(product.price) %>pt</span>
               <span class="text-gray-500 ml-2">（1 倍）</span>
             </div>
-<% if (typeof showWholesale !== 'undefined' && showWholesale && product.wholesale && product.wholesale.min_w != null) { %>
-  <% const w = product.wholesale;
-     const fmtW = (v) => 'HK$' + Number(v).toFixed(1);
-     const wsRange = Number(w.min_w) !== Number(w.max_w) ? fmtW(w.min_w) + '–' + Number(w.max_w).toFixed(1) : fmtW(w.min_w); %>
-  <div class="mt-4 rounded-xl border border-amber-300/40 bg-amber-50 px-4 py-3">
-    <div class="flex items-center gap-2">
-      <span class="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-700">批發價</span>
-      <span class="text-xl font-black text-amber-700 tabular-nums"><%= wsRange %></span>
-    </div>
-    <% if (w.min_jpy != null) { %>
-      <% const jyRange = Number(w.min_jpy) !== Number(w.max_jpy) ? Number(w.min_jpy).toFixed(0) + '–' + Number(w.max_jpy).toFixed(0) : Number(w.min_jpy).toFixed(0); %>
-      <div class="mt-1 text-xs text-amber-600/80">日本入貨價：¥<%= jyRange %></div>
-    <% } %>
-  </div>
-<% } %>
+<%# 批發價：唔可以 server-render（匿名 shell 會被 edge cache 洩漏畀匿名客），
+    由 session-hydrate.js 向 /api/products/:id/wholesale 拎返，只對 B2B／管理員顯示 %>
+<div id="mz-wholesale" class="mt-4" hidden></div>
           </div>
           
           <!-- 有正庫存先標示現貨；其他商品維持預購。 -->
@@ -333,7 +321,13 @@
 
       <!-- 撰寫評價 -->
       <div class="mt-6 border-t border-ink-700 pt-5">
-        <% if (user) { %>
+        <%# 匿名 shell 預設顯示「登入」提示；session-hydrate.js 確認登入後先換成評價表單 %>
+        <div data-review-guest>
+          <p class="text-sm text-gray-400">
+            <a href="/login?redirect=<%= encodeURIComponent('/product/' + product.id) %>" class="text-gold-light underline">登入</a> 後就可以撰寫評價。
+          </p>
+        </div>
+        <div data-review-member style="display:none">
           <h3 class="mb-3 font-bold text-white">撰寫評價</h3>
           <form id="mz-review-form" class="space-y-3" novalidate>
             <div class="flex items-center gap-2">
@@ -352,11 +346,7 @@
               <span id="mz-review-msg" class="text-sm" aria-live="polite"></span>
             </div>
           </form>
-        <% } else { %>
-          <p class="text-sm text-gray-400">
-            <a href="/login?redirect=<%= encodeURIComponent('/product/' + product.id) %>" class="text-gold-light underline">登入</a> 後就可以撰寫評價。
-          </p>
-        <% } %>
+        </div>
       </div>
     </div>
 

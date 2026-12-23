@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/css/interactions.css">
   <meta name="csrf-token" content="<%= csrfToken || '' %>">
 </head>
-<body class="mz-body min-h-screen text-gray-200" data-logged-in="<%= user ? '1' : '0' %>">
+<body class="mz-body min-h-screen text-gray-200" data-logged-in="0">
   <% const centerModules = homeModules && Array.isArray(homeModules.center) ? homeModules.center : []; %>
   <% const featuredCategories = Array.isArray(categoriesTree) ? categoriesTree.slice(0, 8) : []; %>
 

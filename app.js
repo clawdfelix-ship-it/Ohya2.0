@@ -110,9 +110,22 @@ const csrfProtection = csrf({
     path: '/',
   },
 });
+// Storefront 瀏覽頁（首頁／列表／產品詳情）= 容許 CDN 邊緣快取嘅「統一匿名 shell」。
+// 呢啲 GET 唔經 csurf，所以 response 唔會再 `Set-Cookie: _csrf`，
+// 滿足 Vercel CDN 嘅快取條件（有 Set-Cookie 一律唔 cache）。
+// 代價：頁內 CSRF token／登入狀態／批發價改由瀏覽器端 hydrate（public/js/session-hydrate.js）。
+function isCacheableStorefrontGet(req) {
+  if (String(req.method || 'GET').toUpperCase() !== 'GET') return false;
+  const p = String(req.path || '');
+  if (p === '/' || p === '/products') return true;
+  if (p.startsWith('/product/')) return true;
+  return false;
+}
+
 function shouldSkipCsrf(req) {
   const m = String(req.method || 'GET').toUpperCase();
   if (m === 'HEAD' || m === 'OPTIONS') return true;
+  if (isCacheableStorefrontGet(req)) return true; // 匿名 shell：唔設 _csrf cookie，先可以 CDN cache
   const p = String(req.path || '');
   if (p === '/api/health') return true; // 監控探測：唔需要 CSRF，避免建立 session／寫 DB
   if (p.startsWith('/webhooks/')) return true;
@@ -307,7 +320,10 @@ function shouldSkipRuntimeRate(p) {
     || p === '/health'
     || p === '/api/health/full'
     || p.startsWith('/api/health/')
-    || p.startsWith('/api/internal/');
+    || p.startsWith('/api/internal/')
+    // CSP 報告 POST：只 log + 204，唔渲染頁面，唔需要匯率／積分／分類。
+    // 唔跳過嘅話，下面 points config + categories middleware 會每小時喚醒 Neon 查 DB。
+    || p === cspReportPath;
 }
 app.use((req, res, next) => {
   if (!shouldSkipRuntimeRate(req.path)) {
@@ -486,6 +502,21 @@ for (const healthAlias of ['/healthz', '/health', '/api/health/full']) {
 // Test route to confirm routing works
 app.get('/test/health', (req, res) => {
   res.json({ status: 'ok', message: 'Test route working!' });
+});
+
+// 輕量 session 探測：畀 storefront「匿名 shell」喺瀏覽器端 hydrate 登入狀態同 CSRF token。
+// 呢個 GET 會經 csurf（唔喺 skip 名單），所以匿名訪客會喺呢度先攞到 `_csrf` 簽名 cookie
+// —— cookie 只落喺呢個 no-store 嘅 API 回應度，唔會污染被 CDN cache 嘅 HTML。
+// 匿名請求零 DB（冇 session cookie → 唔讀 DB；saveUninitialized:false → 唔寫 DB）。
+app.get('/api/session', (req, res) => {
+  const sess = req.session || {};
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    user: sess.userId
+      ? { id: sess.userId, isAdmin: !!sess.isAdmin, isB2b: !!sess.isB2b }
+      : null,
+    csrfToken: res.locals.csrfToken || '',
+  });
 });
 
 // Import routes - wrap in try/catch to show errors clearly
@@ -785,6 +816,14 @@ async function loadStorefrontHomeModules() {
 }
 
 app.use(async (req, res, next) => {
+  // storefront 瀏覽頁（首頁／列表／產品詳情）＝統一匿名 shell：容許 Vercel edge cache 1 小時。
+  // 因為 csurf 已對呢啲 GET 跳過（見 isCacheableStorefrontGet），response 唔會有 Set-Cookie，
+  // 先符合 Vercel CDN 快取條件。登入狀態／CSRF token／批發價由 session-hydrate.js 事後補。
+  // max-age=0：瀏覽器每次向 edge 拎最新；s-maxage=3600：edge cache 1 小時；
+  // stale-while-revalidate：TTL 過後背景 revalidate，唔阻塞請求。
+  if (isCacheableStorefrontGet(req)) {
+    res.set('Cache-Control', 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400');
+  }
   res.locals.user = req.session && req.session.userId ? { id: req.session.userId, isAdmin: !!req.session.isAdmin, isB2b: !!req.session.isB2b } : null;
   res.locals.formatPrice = formatPrice;
   res.locals.homeModules = getFallbackHomeModules();
@@ -1685,22 +1724,6 @@ app.use(async (req, res, next) => {
         .map((row) => (row && row.barcode != null ? String(row.barcode).trim() : ''))
         .filter(Boolean);
 
-      // B2B / 職員：撈該產品嘅批發價範圍（HKD）同日元成本範圍，傳入畫面。
-      // 身份來自 session（login 時由 users.is_b2b / is_admin 寫入）。
-      const _seeWholesale = !!(req.session && (req.session.isAdmin || req.session.isB2b));
-      if (_seeWholesale) {
-        const wsRes = await pool.query(
-          `SELECT MIN(wholesale_price_hkd) AS min_w,
-                  MAX(wholesale_price_hkd) AS max_w,
-                  MIN(cost_price_jpy)      AS min_jpy,
-                  MAX(cost_price_jpy)      AS max_jpy
-           FROM product_skus
-           WHERE product_id = $1 AND is_active = true AND wholesale_price_hkd IS NOT NULL`,
-          [id]
-        );
-        product.wholesale = wsRes.rows[0] || null;
-      }
-
       // 相關指南：article_products 表搵呢個產品寫過嘅文章
       let relatedGuides = [];
       try {
@@ -1723,7 +1746,8 @@ app.use(async (req, res, next) => {
       // 產品評價（只顯示已審核）+ 統計
       let reviews = [];
       try {
-        const reviewsResult = await pool.query(
+        // 評價係公開資料（已審核），行 cachedQuery：同一實例 TTL 內零 DB。
+        const reviewsResult = await cachedQuery(
           `SELECT r.id, r.rating, r.title, r.content, r.is_verified, r.created_at,
                   COALESCE(NULLIF(u.first_name, ''), u.username, '客戶') AS author
              FROM product_reviews r
@@ -1731,7 +1755,8 @@ app.use(async (req, res, next) => {
             WHERE r.product_id = $1 AND r.status = 'approved'
             ORDER BY r.created_at DESC
             LIMIT 50`,
-          [id]
+          [id],
+          300 * 1000
         );
         reviews = reviewsResult.rows;
       } catch (e) {
@@ -1762,7 +1787,6 @@ app.use(async (req, res, next) => {
         googleReviews,
         user: res.locals.user,
         formatPrice,
-        showWholesale: _seeWholesale,
         selectedCategorySlug: product.categorySlug || null,
         seo: buildProductSeo(product),
       });
