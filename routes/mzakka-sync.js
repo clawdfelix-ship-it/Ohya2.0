@@ -2,6 +2,70 @@ module.exports = function registerMzakkaSyncRoutes(app, pool) {
   const { requirePermission } = require('./middleware/auth');
   const { bootstrapCoreSchema } = require('../utils/dbBootstrap');
   const { normalizeSyncOptions, syncMzakkaNewItemsToDb } = require('../utils/mzakkaSync');
+  const { getSetting, setSetting } = require('../utils/settings');
+
+  // ---- mzakka-import 6 小時守衛 -------------------------------------------
+  // 外部 scheduler 點密 call 都好，最多每 6 小時先真正匯入一次，避免頻繁
+  // 喚醒 Neon compute。同一個 sync run 會有好多個 batch POST（每個 run 帶同一個
+  // x-sync-run-id），所以要分辨「同一輪」同「新一輪」：
+  //   - runId 同上次相同 → 當同一輪，直接放行，唔查 DB。
+  //   - 進程內記憶最近跑過 → 直接封鎖，唔查 DB（唔喚醒 Neon）。
+  //   - 記憶冇（冷啟動）→ 查 app_settings 作跨實例權威判斷。
+  // 狀態存 app_settings value（text，JSON 字串），因為 updated_by 係 integer FK。
+  const IMPORT_GUARD_KEY = 'mzakka_import_last_run_at';
+  const IMPORT_MIN_INTERVAL_MS = 360 * 60 * 1000; // 6 小時
+  const importGuardMemory = { atMs: 0, runId: null };
+
+  function parseImportGuardValue(value) {
+    if (!value) return null;
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === 'object' && parsed.at) {
+        const atMs = Date.parse(parsed.at);
+        if (Number.isFinite(atMs)) return { atMs, runId: parsed.runId || null };
+      }
+    } catch (_) { /* fall through to raw ISO */ }
+    const atMs = Date.parse(value);
+    return Number.isFinite(atMs) ? { atMs, runId: null } : null;
+  }
+
+  async function evaluateImportGuard(runId) {
+    const now = Date.now();
+    const rid = runId ? String(runId) : null;
+    if (rid && importGuardMemory.runId && rid === importGuardMemory.runId) {
+      return { allow: true, reason: 'same-run' };
+    }
+    if (importGuardMemory.atMs && now - importGuardMemory.atMs < IMPORT_MIN_INTERVAL_MS) {
+      return { allow: false, reason: 'throttled', lastRunAt: new Date(importGuardMemory.atMs).toISOString() };
+    }
+    let stored = null;
+    try {
+      const row = await getSetting(pool, IMPORT_GUARD_KEY);
+      stored = parseImportGuardValue(row && row.value);
+    } catch (err) {
+      console.error('mzakka import guard read failed:', err && err.message);
+    }
+    if (stored) {
+      if (rid && stored.runId && rid === stored.runId) {
+        importGuardMemory.atMs = stored.atMs;
+        importGuardMemory.runId = rid;
+        return { allow: true, reason: 'same-run' };
+      }
+      if (now - stored.atMs < IMPORT_MIN_INTERVAL_MS) {
+        importGuardMemory.atMs = stored.atMs;
+        importGuardMemory.runId = stored.runId;
+        return { allow: false, reason: 'throttled', lastRunAt: new Date(stored.atMs).toISOString() };
+      }
+    }
+    importGuardMemory.atMs = now;
+    importGuardMemory.runId = rid;
+    try {
+      await setSetting(pool, IMPORT_GUARD_KEY, JSON.stringify({ at: new Date(now).toISOString(), runId: rid }), null);
+    } catch (err) {
+      console.error('mzakka import guard write failed:', err && err.message);
+    }
+    return { allow: true, reason: 'new-run' };
+  }
 
   function getConfiguredSyncSecrets() {
     return Array.from(new Set(
@@ -95,6 +159,17 @@ module.exports = function registerMzakkaSyncRoutes(app, pool) {
       const batchSize = Number(body.batchSize) > 0 ? Number(body.batchSize) : 100;
       if (records.length === 0) {
         return res.status(400).json({ ok: false, error: 'records array is required' });
+      }
+      const runId = req.get('x-sync-run-id') || body.runId || null;
+      const guard = await evaluateImportGuard(runId);
+      if (!guard.allow) {
+        return res.status(429).json({
+          ok: false,
+          error: 'throttled',
+          reason: guard.reason,
+          lastRunAt: guard.lastRunAt,
+          minIntervalMs: IMPORT_MIN_INTERVAL_MS,
+        });
       }
       const { importMzakkaRecords } = require('../scripts/import-mzakka-to-postgres');
       const result = await importMzakkaRecords({ records, batchSize, pool });

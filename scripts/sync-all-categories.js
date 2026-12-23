@@ -11,6 +11,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { crawlMzakkaNewItems } = require('./crawl-mzakka-new-items');
 const { runSyncAllCategories } = require('./lib/mzakka-sync-runner');
 
@@ -78,7 +79,7 @@ async function loadKnownMzakkaIds(pool) {
   return new Set(result.rows.map((row) => String(row.source_key || '').trim()).filter(Boolean));
 }
 
-function createUpload(config, secret) {
+function createUpload(config, secret, runId) {
   const url = `${config.baseUrl}/api/internal/jobs/mzakka-import`;
   return async function uploadBatch(records) {
     const controller = new AbortController();
@@ -89,7 +90,13 @@ function createUpload(config, secret) {
         try {
           const response = await fetch(url, {
             method: 'POST',
-            headers: { 'x-sync-secret': secret, 'Content-Type': 'application/json' },
+            headers: {
+              'x-sync-secret': secret,
+              'Content-Type': 'application/json',
+              // 同一輪所有 batch 共用同一個 run id，令 server 守衛當佢哋係同一輪
+              // （唔會因為 6 小時守衛而封鎖同一輪嘅後續 batch）。
+              ...(runId ? { 'x-sync-run-id': runId } : {}),
+            },
             body: JSON.stringify({ records, batchSize: 100 }),
             signal: controller.signal,
           });
@@ -183,6 +190,8 @@ async function main(env = loadSyncEnvironment()) {
   // page cursor and must not be reset or advanced by a known-product refresh.
   const refreshExisting = shouldRefreshExisting(refreshState, config, now);
   const state = refreshExisting ? refreshState : discoveryState;
+  // 同一輪所有 batch 共用呢個 run id（server 6 小時守衛靠佢分辨同一輪）。
+  const runId = crypto.randomUUID();
   let knownIds = seen;
   let ownedPool;
   if (refreshExisting) {
@@ -199,7 +208,7 @@ async function main(env = loadSyncEnvironment()) {
       seen,
       knownIds,
       crawl: crawlMzakkaNewItems,
-      upload: config.writeEnabled ? createUpload(config, env.CRON_SECRET) : async () => {
+      upload: config.writeEnabled ? createUpload(config, env.CRON_SECRET, runId) : async () => {
         throw new Error('Dry-run must not upload');
       },
       persist: (currentState, currentSeen, summary) => {

@@ -259,6 +259,9 @@ if (connectionString) {
       pool: pool,
       tableName: 'session',
       createTableIfMissing: true,
+      // 預設每 60 秒 prune 過期 session（會頻繁寫 DB、喚醒 Neon）。改為每 30 分鐘
+      // 一次，過期判斷不受影響（過期 session 本身唔會被讀取，只係延遲清理）。
+      pruneSessionInterval: 1800,
     }),
     secret: sessionSecret,
     resave: false,
