@@ -117,7 +117,7 @@ const csrfProtection = csrf({
 function isCacheableStorefrontGet(req) {
   if (String(req.method || 'GET').toUpperCase() !== 'GET') return false;
   const p = String(req.path || '');
-  if (p === '/' || p === '/products') return true;
+  if (p === '/' || p === '/products' || p === '/products/') return true;
   if (p.startsWith('/product/')) return true;
   return false;
 }
@@ -362,7 +362,7 @@ if (process.env.NODE_ENV === 'production') {
     const method = String(req.method || 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') return next();
     const p = String(req.path || '');
-    if (!(p === '/' || p === '/products' || p.startsWith('/product/'))) return next();
+    if (!(p === '/' || p === '/products' || p === '/products/' || p.startsWith('/product/'))) return next();
     const ua = req.get('user-agent') || '';
     if (LEGIT_BOT_UA_RE.test(ua)) return next(); // 正規 bot：照樣放行（SEO／預覽）
     if (HAS_JS_HANDSHAKE_COOKIE_RE.test(req.headers.cookie || '')) return next(); // 已經過 JS 握手
@@ -449,7 +449,11 @@ function shouldSkipRuntimeRate(p) {
     || p === '/collections'
     // CSP 報告 POST：只 log + 204，唔渲染頁面，唔需要匯率／積分／分類。
     // 唔跳過嘅話，下面 points config + categories middleware 會每小時喚醒 Neon 查 DB。
-    || p === cspReportPath;
+    || p === cspReportPath
+    // 前台 session 探測（GET）：只讀 req.session 回 JSON（匿名零 DB），唔需要匯率／積分／
+    // 分類。唔跳過嘅話，有 JS 嘅爬蟲（實測 HeadlessChrome）每次冷啟都會透過呢個 middleware
+    // 查一次 app_settings 匯率 → 喚醒 Neon。反而真正 storefront 頁面 GET 已經會載入匯率。
+    || p === '/api/session';
 }
 app.use((req, res, next) => {
   if (!shouldSkipRuntimeRate(req.path)) {

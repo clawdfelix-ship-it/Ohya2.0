@@ -18,7 +18,9 @@ function productRow(id, stock) {
 // 用 production 模式起 app（JS 握手閘只喺 production 生效），pool 用 stub，
 // session store 用 MemoryStore，避免真連 DB。
 async function withProdApp(callback) {
+  const queries = [];
   const pool = { query: async (sql) => {
+    queries.push(String(sql));
     const compact = sql.replace(/\s+/g, ' ').trim();
     if (/FROM mzakka_home_modules/.test(compact)) return { rows: [] };
     if (/FROM app_settings/.test(compact)) return { rows: [] };
@@ -55,7 +57,7 @@ async function withProdApp(callback) {
   const server = app.listen(0, '127.0.0.1');
   try {
     await new Promise((resolve) => server.once('listening', resolve));
-    await callback(`http://127.0.0.1:${server.address().port}`);
+    await callback(`http://127.0.0.1:${server.address().port}`, queries);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     delete require.cache[require.resolve('../app')];
@@ -65,7 +67,7 @@ async function withProdApp(callback) {
 test('JS 握手閘：冇 cookie 嘅 storefront HTML 收到 challenge（唔會渲染真頁面）',
   { concurrency: false, timeout: 15000 }, async () => {
     await withProdApp(async (base) => {
-      for (const path of ['/', '/products', '/product/123']) {
+      for (const path of ['/', '/products', '/products/', '/product/123']) {
         const res = await fetch(base + path, { headers: { 'user-agent': CHROME_UA } });
         assert.equal(res.status, 200, `${path} 應該回 200（challenge 頁）`);
         assert.equal(res.headers.get('x-js-handshake'), 'required', `${path} 應該標示需要 JS 握手`);
@@ -85,6 +87,16 @@ test('複數 /products/<id> 死路徑：爬蟲繞道一律 410（唔會查 DB）
         assert.equal(await res.text(), 'Gone');
         assert.equal(res.headers.get('x-js-handshake'), null, '死路徑唔應該再入 JS 握手閘');
       }
+    });
+  });
+
+test('/api/session 唔應該觸發匯率 DB 查詢（避免有 JS 爬蟲喚醒 Neon）',
+  { concurrency: false, timeout: 15000 }, async () => {
+    await withProdApp(async (base, queries) => {
+      const res = await fetch(base + '/api/session', { headers: { 'user-agent': CHROME_UA } });
+      assert.equal(res.status, 200);
+      const hitAppSettings = queries.some((sql) => /FROM app_settings/.test(sql.replace(/\s+/g, ' ')));
+      assert.equal(hitAppSettings, false, '/api/session 唔應該查 app_settings（匯率應延後到真 storefront 頁面先載入）');
     });
   });
 
