@@ -55,6 +55,7 @@
     { "src": "/upload/(.*)", "status": 410 },
     { "src": "/collections/(.*)", "status": 410 },
     { "src": "/collections", "status": 410 },
+    { "src": "/products/(.+)", "status": 410 },
     { "src": "/(wp-admin|wp-content|wp-includes|wp-json)/(.*)", "status": 404 },
     { "src": "/wp-login\\.php", "status": 404 },
     { "src": "/wp-config\\.php", "status": 404 },

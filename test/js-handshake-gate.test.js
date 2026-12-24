@@ -76,6 +76,18 @@ test('JS 握手閘：冇 cookie 嘅 storefront HTML 收到 challenge（唔會渲
     });
   });
 
+test('複數 /products/<id> 死路徑：爬蟲繞道一律 410（唔會查 DB）',
+  { concurrency: false, timeout: 15000 }, async () => {
+    await withProdApp(async (base) => {
+      for (const path of ['/products/27160388403257', '/products/%E8%97%8D%E8%89%B2']) {
+        const res = await fetch(base + path, { headers: { 'user-agent': CHROME_UA } });
+        assert.equal(res.status, 410, `${path} 應該回 410`);
+        assert.equal(await res.text(), 'Gone');
+        assert.equal(res.headers.get('x-js-handshake'), null, '死路徑唔應該再入 JS 握手閘');
+      }
+    });
+  });
+
 test('JS 握手閘：帶 __jsh cookie 或者正規 bot 就放行真頁面',
   { concurrency: false, timeout: 15000 }, async () => {
     await withProdApp(async (base) => {

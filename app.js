@@ -312,6 +312,21 @@ app.use((req, res, next) => {
   next();
 });
 
+// 爬蟲實測改用「複數」路徑 /products/<id>（例如 /products/27160388403257、
+// /products/%E8%97%8D%E8%89%B2）繞過 storefront cache 判定（isCacheableStorefrontGet 只認
+// 精確 /products 同單數 /product/），跌落下面 storefront DB middleware → 查 DB → 喚醒 Neon。
+// 呢條路徑本身冇 route（只有 app.get('/products') 精確匹配），一律 410。放喺任何查 DB
+// middleware 之前，所以完全唔會查 DB。注意用 (.+) 而唔係 (.*)：/products/ 空後綴唔擋，
+// 照舊交返 express 精確 route 渲染列表頁。
+app.use((req, res, next) => {
+  const method = String(req.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') return next();
+  if (/^\/products\/.+/.test(String(req.path || ''))) {
+    return res.status(410).type('text/plain').send('Gone');
+  }
+  next();
+});
+
 // ★ JS 握手閘（只喺 production 開）：storefront HTML（首頁／列表／產品詳情）要求一個
 // 「由瀏覽器 JS 種落嚟」嘅 cookie。冇 cookie → 回一張極輕量 challenge 頁，內聯 JS 種
 // cookie 之後 reload；呢一步放喺「任何查 DB 嘅 middleware 之前」，所以挑戰請求完全
