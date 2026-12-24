@@ -312,6 +312,55 @@ app.use((req, res, next) => {
   next();
 });
 
+// ★ JS 握手閘（只喺 production 開）：storefront HTML（首頁／列表／產品詳情）要求一個
+// 「由瀏覽器 JS 種落嚟」嘅 cookie。冇 cookie → 回一張極輕量 challenge 頁，內聯 JS 種
+// cookie 之後 reload；呢一步放喺「任何查 DB 嘅 middleware 之前」，所以挑戰請求完全
+// 唔會查 DB、唔會喚醒 Neon。challenge 用 Cache-Control: no-store，唔會污染 edge cache，
+// 所以 edge cache 永遠只會儲存「真頁面」（首頁／詳情頁本身照舊 1 小時快取）。
+//
+// 為何要咁做：實測有一批「匿名人肉 Chrome 爬蟲」——每次唔同 IP（住宅／雲端代理），
+// headers 抄到同真瀏覽器 byte 一樣（連 sec-ch-ua / sec-fetch-* / upgrade-insecure-requests
+// 都齊），UA 名單擋唔到；但佢哋**唔會執行 JS**（log 從來冇 /js/* 或 /api/session）。
+// 佢哋不停枚舉唔同 /product/<id>，每頁首見都 cache MISS → 查 DB → 令 Neon 5 分鐘都閒
+// 唔到（永遠去唔到 INACTIVE）。「有冇跑 JS」正正係佢哋唯一無法偽裝嘅門檻。
+// 正規搜尋引擎／社交預覽 bot 唔跑 JS，用 UA 白名單放行（佢哋要 SEO／出預覽卡）。
+//
+// 只喺 production 開：本地 dev 唔會見到 challenge；HTTP 測試用 NODE_ENV=test 唔受影響。
+const JS_HANDSHAKE_COOKIE = '__jsh';
+const HAS_JS_HANDSHAKE_COOKIE_RE = /(?:^|;\s*)__jsh=1(?:;|$)/;
+// 正規 bot 白名單：唔跑 JS都要放行（搜尋引擎 SEO／社交平台連結預覽／站長工具）。
+const LEGIT_BOT_UA_RE = /(googlebot|google-inspectiontool|googleother|adsbot-google|mediapartners-google|bingbot|msnbot|duckduckbot|baiduspider|yandex|applebot|sogou|exabot|facebookexternalhit|facebot|twitterbot|linkedinbot|pinterest|slackbot|discordbot|telegrambot|whatsapp|skypeuripreview|embedly|quora link preview|vkshare|w3c_validator|chrome-lighthouse|lighthouse|gtmetrix|pingdom|uptimerobot|betteruptime|statuscake)/i;
+const JS_HANDSHAKE_CHALLENGE_HTML = '<!doctype html><html lang="zh-HK"><head><meta charset="utf-8">'
+  + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+  + '<meta name="robots" content="noindex,nofollow"><title>載入中…</title>'
+  + '<style>body{font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#111;color:#ddd;'
+  + 'display:flex;align-items:center;justify-content:center;height:100vh;margin:0}'
+  + '#jsh-msg{display:none;max-width:22rem;text-align:center;line-height:1.6}</style></head><body>'
+  + '<div id="jsh-msg">此網站需要 JavaScript 同 Cookie 先可以瀏覽。請開啟後再試。</div>'
+  + '<script>(function(){function ok(){return document.cookie.indexOf("__jsh=1")!==-1}'
+  + 'try{document.cookie="__jsh=1; path=/; max-age=31536000; SameSite=Lax"}catch(e){}'
+  + 'if(ok()){location.reload()}else{document.getElementById("jsh-msg").style.display="block"}})();</script>'
+  + '</body></html>';
+
+if (process.env.NODE_ENV === 'production') {
+  app.use((req, res, next) => {
+    const method = String(req.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') return next();
+    const p = String(req.path || '');
+    if (!(p === '/' || p === '/products' || p.startsWith('/product/'))) return next();
+    const ua = req.get('user-agent') || '';
+    if (LEGIT_BOT_UA_RE.test(ua)) return next(); // 正規 bot：照樣放行（SEO／預覽）
+    if (HAS_JS_HANDSHAKE_COOKIE_RE.test(req.headers.cookie || '')) return next(); // 已經過 JS 握手
+    console.error('[jsh] challenge path=', p, 'ip=~'
+      + String(req.get('x-forwarded-for') || '').split(',')[0].trim().split('.').slice(0, 2).join('.'));
+    res.status(200)
+      .set('Cache-Control', 'no-store')
+      .set('X-JS-Handshake', 'required')
+      .type('html')
+      .send(JS_HANDSHAKE_CHALLENGE_HTML);
+  });
+}
+
 app.use(express.static(path.join(__dirname, 'public')));
 app.use((req, res, next) => {
   res.locals.t = createTranslator({ locale: 'zh-HK', dict: dictZhHK });
