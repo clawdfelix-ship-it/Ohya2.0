@@ -266,6 +266,12 @@ app.use((req, res, next) => {
       '| al=', req.get('accept-language') || '',
       '| sfm=', req.get('sec-fetch-mode') || '',
       '| sfd=', req.get('sec-fetch-dest') || '',
+      '| sfs=', req.get('sec-fetch-site') || '',
+      '| sfuser=', req.get('sec-fetch-user') || '',
+      '| chua=', req.get('sec-ch-ua') || '',
+      '| chp=', req.get('sec-ch-ua-platform') || '',
+      '| uir=', req.get('upgrade-insecure-requests') || '',
+      '| pri=', req.get('priority') || '',
       '| ref=', req.get('referer') || '',
       '| ip=~' + ipPrefix);
   } else {
