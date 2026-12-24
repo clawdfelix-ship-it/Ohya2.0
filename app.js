@@ -254,7 +254,23 @@ app.use(express.urlencoded({ extended: true }));
 // are Pro-plan gated. Remove after root cause is found.
 app.use((req, res, next) => {
   // 加埋 UA：而家查出邊個 crawler 喺度枚舉 /product/<id>，靠 UA 先分到係邊隻 bot。
-  console.error('[req]', req.method, 'path=', req.path, 'url=', req.url, 'ua=', req.get('user-agent') || '', 'baseUrl=', req.baseUrl);
+  const p = String(req.path || '');
+  if (p === '/' || p === '/products' || p.startsWith('/product/')) {
+    // storefront HTML 頁：額外 log headers，用嚟分辨「真瀏覽器／正規 bot」同「匿名爬蟲」
+    // （好似 X11; Linux x86_64 + Chrome/143 呢隻每 4 秒掃一個唔同 product id）。臨時診斷。
+    const fwd = String(req.get('x-forwarded-for') || '').split(',')[0].trim();
+    const ipPrefix = fwd ? fwd.split('.').slice(0, 2).join('.') : '';
+    console.error('[nav]', req.method, 'path=', p,
+      'ua=', req.get('user-agent') || '',
+      '| accept=', req.get('accept') || '',
+      '| al=', req.get('accept-language') || '',
+      '| sfm=', req.get('sec-fetch-mode') || '',
+      '| sfd=', req.get('sec-fetch-dest') || '',
+      '| ref=', req.get('referer') || '',
+      '| ip=~' + ipPrefix);
+  } else {
+    console.error('[req]', req.method, 'path=', p, 'url=', req.url, 'ua=', req.get('user-agent') || '', 'baseUrl=', req.baseUrl);
+  }
   next();
 });
 
@@ -265,7 +281,7 @@ const SCRAPER_UA_RE = /(python-requests|python-urllib|aiohttp|httpx|scrapy|curl\
 // 非必要 SEO／購物／反向連結爬蟲：實測佢哋不停枚舉唔同嘅 /product/<id>，每次首見都
 // 唔會 cache，令 function 每 1–3 分鐘查一次 DB，keep 住喚醒 Neon。呢啲 UA 唔會為網店
 // 帶嚟真實生意，一次過擋。Googlebot／Bingbot／Googlebot-Image／meta／Apple 預覽全部唔喺名單。
-const NONESSENTIAL_BOT_UA_RE = /(serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot)/i;
+const NONESSENTIAL_BOT_UA_RE = /(serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot|dotbot)/i;
 app.use((req, res, next) => {
   const method = String(req.method || 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD') {
