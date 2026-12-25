@@ -74,7 +74,7 @@
     {
       "src": "^/(|products|products/|product/[^/]+)$",
       "missing": [{ "type": "cookie", "key": "__jsh", "value": "1" }],
-      "dest": "/jsh.html"
+      "dest": "/public/jsh.html"
     },
     {
       "src": "/(.*)",
