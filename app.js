@@ -128,6 +128,10 @@ function shouldSkipCsrf(req) {
   if (isCacheableStorefrontGet(req)) return true; // 匿名 shell：唔設 _csrf cookie，先可以 CDN cache
   const p = String(req.path || '');
   if (p === '/api/health') return true; // 監控探測：唔需要 CSRF，避免建立 session／寫 DB
+  // 公開唯讀 catalog GET：唔因用戶而異、唔改狀態，唔需要 CSRF token。
+  // 跳過 csurf 先唔會 `Set-Cookie: _csrf`，Vercel CDN 先肯邊緣快取
+  // （配合 routes/products-full.js 嘅 s-maxage 頭），令爬蟲／匿名訪客唔使次次入 function 查 DB。
+  if (p === '/api/products/featured' || p === '/api/categories/tree') return true;
   if (p.startsWith('/webhooks/')) return true;
   if (p.startsWith('/api/internal/')) return true; // 內部 jobs 用 x-sync-secret 認證，唔使 CSRF token
   if (p.startsWith('/api/agent/')) return true; // 獨立 DB-backed Bearer credential，絕不使用 Admin session
