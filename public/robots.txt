@@ -14,6 +14,33 @@ Disallow: /register
 Disallow: /webhooks/
 Disallow: /csp-report
 
+# 非必要 SEO／反向連結／購物爬蟲：唔會帶真實生意，但會不停枚舉產品頁同列表頁
+# （連 query 參數 ?category=&sort=&page=），令 function 反覆查 DB、Neon 瞓唔到。
+# 一律封鎖；Googlebot／Bingbot 等正規搜尋引擎保留（見下面白名單）。
+User-agent: PetalBot
+Disallow: /
+
+User-agent: SemrushBot
+Disallow: /
+
+User-agent: AhrefsBot
+Disallow: /
+
+User-agent: MJ12bot
+Disallow: /
+
+User-agent: DotBot
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: serankingbacklinksbot
+Disallow: /
+
+User-agent: geedoshopproductfinder
+Disallow: /
+
 # AI crawlers（顯式歡迎）
 User-agent: GPTBot
 Allow: /

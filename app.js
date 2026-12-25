@@ -287,7 +287,7 @@ const SCRAPER_UA_RE = /(python-requests|python-urllib|aiohttp|httpx|scrapy|curl\
 // 非必要 SEO／購物／反向連結爬蟲：實測佢哋不停枚舉唔同嘅 /product/<id>，每次首見都
 // 唔會 cache，令 function 每 1–3 分鐘查一次 DB，keep 住喚醒 Neon。呢啲 UA 唔會為網店
 // 帶嚟真實生意，一次過擋。Googlebot／Bingbot／Googlebot-Image／meta／Apple 預覽全部唔喺名單。
-const NONESSENTIAL_BOT_UA_RE = /(serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot|dotbot)/i;
+const NONESSENTIAL_BOT_UA_RE = /(serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot|dotbot|mj12bot)/i;
 app.use((req, res, next) => {
   const method = String(req.method || 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD') {
