@@ -762,8 +762,9 @@ app.locals.buildFacetClearUrl = require('./utils/productFilters').buildFacetClea
 app.locals.renderGuideContent = require('./utils/guideContent').renderGuideContent;
 
 const categoriesCache = { at: 0, value: null };
-// 分類變化好慢，TTL 由 30 秒拉長到 5 分鐘，令爬蟲重複掃描唔使次次查 DB。
-const categoriesCacheTtlMs = 5 * 60 * 1000;
+// 分類變化好慢，TTL 由 30 秒拉長到 5 分鐘，再拉長到 30 分鐘：令爬蟲／cache-miss 重複
+// 掃描時同一 warm 實例內幾乎完全零 DB，唔會 keep 住喚醒 Neon。
+const categoriesCacheTtlMs = 30 * 60 * 1000;
 
 // 輕量 in-process 查詢快取：同一個 serverless 實例喺 TTL 內重用查詢結果。
 // 爬蟲凌晨大量掃首頁／商品列表／產品頁時，同一實例喺 TTL 內只需查一次 DB，
@@ -772,12 +773,18 @@ const categoriesCacheTtlMs = 5 * 60 * 1000;
 // 同 session／用戶有關嘅查詢（如批發價）一律唔可以入 cache。
 const dbQueryCache = new Map();
 const DB_QUERY_CACHE_MAX = 600;
+// 統一最低 TTL：實測爬蟲／edge cache-miss 令同一 serverless 實例每 60 秒就重查一次 DB，
+// Neon 見唔到連續 5 分鐘閒置，所以瞌唔到。全部 cachedQuery 最少 cache 15 分鐘——同一
+// warm 實例喺 15 分鐘內點被重複請求都完全零 DB，令 Neon 有機會連續閒置而進入 INACTIVE。
+// 商品只讀資料嘅新鮮度本身已由 edge cache（1 小時）承擔，15 分鐘唔會比現狀差。
+const DB_QUERY_CACHE_MIN_TTL_MS = 15 * 60 * 1000;
 function cachedQuery(text, params, ttlMs) {
   const p = Array.isArray(params) ? params.slice() : (params || []);
-  const key = String(ttlMs) + '|' + text + '|' + JSON.stringify(p);
+  const effectiveTtlMs = Math.max(Number(ttlMs) || 0, DB_QUERY_CACHE_MIN_TTL_MS);
+  const key = String(effectiveTtlMs) + '|' + text + '|' + JSON.stringify(p);
   const now = Date.now();
   const hit = dbQueryCache.get(key);
-  if (hit && now - hit.at < ttlMs) return hit.promise;
+  if (hit && now - hit.at < effectiveTtlMs) return hit.promise;
   const promise = pool.query(text, p).catch((err) => {
     dbQueryCache.delete(key);
     throw err;
@@ -790,9 +797,9 @@ function cachedQuery(text, params, ttlMs) {
   return promise;
 }
 
-// 積分設定全局注入用嘅快取（好少改，TTL 5 分鐘），避免每個請求都查一次 DB。
+// 積分設定全局注入用嘅快取（好少改，TTL 30 分鐘，原本 5 分鐘），避免每個請求都查一次 DB。
 const pointsCfgCache = { at: 0, value: null };
-const pointsCfgCacheTtlMs = 5 * 60 * 1000;
+const pointsCfgCacheTtlMs = 30 * 60 * 1000;
 
 function getSampleCategoryData() {
   const sampleCategories = getSampleCategories();

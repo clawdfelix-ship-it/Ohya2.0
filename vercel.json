@@ -67,6 +67,16 @@
     { "src": "/health", "status": 404 },
     { "src": "/api/health/(.+)", "status": 404 },
     {
+      "src": "^/(|products|products/|product/[^/]+)$",
+      "has": [{ "type": "header", "key": "user-agent", "value": "(?i)(googlebot|google-inspectiontool|googleother|adsbot-google|mediapartners-google|bingbot|msnbot|duckduckbot|baiduspider|yandex|applebot|sogou|exabot|facebookexternalhit|facebot|twitterbot|linkedinbot|pinterest|slackbot|discordbot|telegrambot|whatsapp|skypeuripreview|embedly|quora link preview|vkshare|w3c_validator|chrome-lighthouse|lighthouse|gtmetrix|pingdom|uptimerobot|betteruptime|statuscake)" }],
+      "dest": "/api/index.js"
+    },
+    {
+      "src": "^/(|products|products/|product/[^/]+)$",
+      "missing": [{ "type": "cookie", "key": "__jsh", "value": "1" }],
+      "dest": "/jsh.html"
+    },
+    {
       "src": "/(.*)",
       "has": [{ "type": "host", "value": "^(?:(?:www\\.)?ohyagroups\\.net|ohyagroups\\.com)$" }],
       "dest": "/api/index.js"
