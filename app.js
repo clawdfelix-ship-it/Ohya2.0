@@ -208,9 +208,17 @@ const pool = getPool();
 // /api/health 監控探測）都會查一次 DB，令 Neon 5 分鐘閒置休眠永遠達唔到。
 // 改為「延後載入 + memoize」：第一次非 health 請求先查一次，之後沿用記憶體值；
 // health 檢查完全唔會觸發 DB 查詢。
+//
+// 再進一步（2026-12-30）：若已經用環境變數 JPY_HKD_RATE 注入匯率，就完全唔查 DB。
+// serverless 每個 lambda 新實例（冷啟動）原本都會查一次 app_settings 匯率，係一個
+// 持續喚醒 Neon 嘅來源；改成 build-time／Vercel env 注入後，冷啟動零 DB。
+// ⚠️ 一旦設定 env，就以 env 為準（唔會再讀 DB app_settings），改成 DB 更新匯率後
+//    要同步更新 Vercel env 先生效。未設定 env 就完全維持舊行為（DB 為準）。
 let runtimeRateLoadPromise = null;
 function ensureRuntimeRateLoaded() {
   if (!connectionString) return null;
+  const envRate = Number(process.env.JPY_HKD_RATE);
+  if (Number.isFinite(envRate) && envRate > 0) return null; // 已由 env 注入：零 DB 查詢
   if (runtimeRateLoadPromise) return runtimeRateLoadPromise;
   runtimeRateLoadPromise = (async () => {
     try {
@@ -957,13 +965,18 @@ async function loadStorefrontHomeModules() {
 }
 
 app.use(async (req, res, next) => {
-  // storefront 瀏覽頁（首頁／列表／產品詳情）＝統一匿名 shell：容許 Vercel edge cache 1 小時。
+  // storefront 瀏覽頁（首頁／列表／產品詳情）＝統一匿名 shell：容許 Vercel edge cache 6 小時。
   // 因為 csurf 已對呢啲 GET 跳過（見 isCacheableStorefrontGet），response 唔會有 Set-Cookie，
   // 先符合 Vercel CDN 快取條件。登入狀態／CSRF token／批發價由 session-hydrate.js 事後補。
-  // max-age=0：瀏覽器每次向 edge 拎最新；s-maxage=3600：edge cache 1 小時；
+  // max-age=0：瀏覽器每次向 edge 拎最新；s-maxage=21600：edge cache 6 小時；
   // stale-while-revalidate：TTL 過後背景 revalidate，唔阻塞請求。
+  // 由 1 小時拉長到 6 小時：首頁／列表／產品詳情每個 URL 每日最多 revalidate 4 次
+  // （原本 24 次）→ 跌 6 倍，減少邊緣過期後返 origin 查 DB 嘅次數（Neon 5 分鐘窗
+  // 內嘅 DB 觸碰少咗，先瞓得着）。shell 係匿名版，個人化（登入態／批發價／CSRF）
+  // 一律由 session-hydrate.js 喺瀏覽器端補，所以拉長 TTL 唔會影響用戶個人資料。
+  // 未快取（新產品／首次爬）嗰次仍然照樣查 DB，屬預期。
   if (isCacheableStorefrontGet(req)) {
-    res.set('Cache-Control', 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400');
+    res.set('Cache-Control', 'public, max-age=0, s-maxage=21600, stale-while-revalidate=86400');
   }
   res.locals.user = req.session && req.session.userId ? { id: req.session.userId, isAdmin: !!req.session.isAdmin, isB2b: !!req.session.isB2b } : null;
   res.locals.formatPrice = formatPrice;
