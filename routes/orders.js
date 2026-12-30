@@ -573,10 +573,29 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
 
       const items = (await pool.query(`
         SELECT oi.*,
+               COALESCE(exact_sku.barcode, fallback_sku.barcode) AS barcode,
                COALESCE(NULLIF(oi.product_name, ''), p.name) AS product_name,
+               p.image_url AS image_url,
                COALESCE(oi.subtotal, oi.quantity * oi.unit_price) AS subtotal
         FROM order_items oi
         LEFT JOIN products p ON p.id = oi.product_id
+        LEFT JOIN LATERAL (
+          SELECT ps.barcode
+          FROM product_skus ps
+          WHERE ps.id = oi.sku_id AND ps.product_id = oi.product_id
+          LIMIT 1
+        ) exact_sku ON true
+        LEFT JOIN LATERAL (
+          WITH attribute_matches AS (
+            SELECT ps.barcode
+            FROM product_skus ps
+            WHERE ps.product_id = oi.product_id
+              AND (oi.sku_attributes IS NULL OR ps.attributes::jsonb = oi.sku_attributes::jsonb)
+          )
+          SELECT MIN(barcode) AS barcode
+          FROM attribute_matches
+          HAVING COUNT(*) = 1
+        ) fallback_sku ON oi.sku_id IS NULL
         WHERE oi.order_id = ANY($1::int[])
         ORDER BY oi.order_id, oi.id
       `, [orderIds])).rows;
@@ -626,10 +645,29 @@ module.exports = function(app, pool, requireAuth, requireAdmin) {
 
       const items = (await pool.query(`
         SELECT oi.*,
+               COALESCE(exact_sku.barcode, fallback_sku.barcode) AS barcode,
                COALESCE(NULLIF(oi.product_name, ''), p.name) AS product_name,
+               p.image_url AS image_url,
                COALESCE(oi.subtotal, oi.quantity * oi.unit_price) AS subtotal
         FROM order_items oi
         LEFT JOIN products p ON p.id = oi.product_id
+        LEFT JOIN LATERAL (
+          SELECT ps.barcode
+          FROM product_skus ps
+          WHERE ps.id = oi.sku_id AND ps.product_id = oi.product_id
+          LIMIT 1
+        ) exact_sku ON true
+        LEFT JOIN LATERAL (
+          WITH attribute_matches AS (
+            SELECT ps.barcode
+            FROM product_skus ps
+            WHERE ps.product_id = oi.product_id
+              AND (oi.sku_attributes IS NULL OR ps.attributes::jsonb = oi.sku_attributes::jsonb)
+          )
+          SELECT MIN(barcode) AS barcode
+          FROM attribute_matches
+          HAVING COUNT(*) = 1
+        ) fallback_sku ON oi.sku_id IS NULL
         WHERE oi.order_id = $1
         ORDER BY oi.id
       `, [id])).rows;

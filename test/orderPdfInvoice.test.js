@@ -128,3 +128,44 @@ test('檔名對訂單編號做清洗（防 injection）', () => {
   assert.ok(!evil.includes('/'), `檔名唔應該有 / ：${evil}`);
   assert.ok(!evil.includes('..'), `檔名唔應該有 .. ：${evil}`);
 });
+
+test('明細有產品圖 URL 時會 embed 產品圖（PDF 有 /Image xobject）', async () => {
+  // 1x1 透明 PNG，唔使連網就可以驗證 embed 路徑
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'image/png' : null) },
+    arrayBuffer: async () => png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength),
+  });
+  try {
+    const items = new Map([[13, [{
+      product_name: 'ZONE（ゾーン） 10個入',
+      sku_attributes: null,
+      barcode: '4573126275820',
+      image_url: 'https://i.mzakka.com/item/F8085/main.png',
+      quantity: 2, unit_price: 10, subtotal: 20,
+    }]]]);
+    const buf = await buildOrderInvoicePdf([sampleOrder], items, storeInfo);
+    assert.ok(buf.length > 1000);
+    assert.ok(/\/Subtype\s*\/Image/.test(buf.toString('latin1')), '應該 embed 咗產品圖');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('明細冇產品圖 / 冇 JAN 都唔會 crash，亦唔會出現 image xobject', async () => {
+  const items = new Map([[13, [{
+    product_name: '冇圖冇JAN商品',
+    sku_attributes: null,
+    barcode: null,
+    image_url: null,
+    quantity: 1, unit_price: 5, subtotal: 5,
+  }]]]);
+  const buf = await buildOrderInvoicePdf([sampleOrder], items, storeInfo);
+  assert.ok(buf.length > 1000);
+  assert.ok(!/\/Subtype\s*\/Image/.test(buf.toString('latin1')), '冇圖就唔應該有 image xobject');
+});

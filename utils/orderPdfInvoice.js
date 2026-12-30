@@ -87,6 +87,58 @@ function attributesText(value) {
   return parts.join(' / ');
 }
 
+// ---- 產品縮圖 ----
+// 產品圖係遠端 URL（例：https://i.mzakka.com/item/F8085/main.jpg）。
+// PDFKit 只可以 embed JPEG / PNG buffer，唔支援 webp，亦唔會自己抓 URL，
+// 所以要先 fetch 成 Buffer。抓唔到就當冇圖（唔阻住出 invoice）。
+const IMAGE_TIMEOUT_MS = 4000;
+const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+const IMAGE_CONCURRENCY = 6;
+const imageCache = new Map(); // url -> Buffer | null
+
+function isSupportedImage(res, url) {
+  const type = String(res.headers.get('content-type') || '').toLowerCase();
+  if (type.startsWith('image/jpeg') || type.startsWith('image/png')) return true;
+  if (type && !type.startsWith('image/')) return false; // 唔係圖
+  return /\.(jpe?g|png)(\?|#|$)/i.test(url);
+}
+
+async function loadImageBuffer(url) {
+  if (!url || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  if (imageCache.has(url)) return imageCache.get(url);
+  let buf = null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), IMAGE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (res.ok && isSupportedImage(res, url)) {
+      const ab = await res.arrayBuffer();
+      if (ab.byteLength && ab.byteLength <= IMAGE_MAX_BYTES) buf = Buffer.from(ab);
+    }
+  } catch (_) {
+    buf = null;
+  } finally {
+    clearTimeout(timer);
+  }
+  imageCache.set(url, buf);
+  return buf;
+}
+
+/** 並行（有上限）預抓所有明細嘅產品圖；之後 drawInvoicePage 就同步讀 cache */
+async function prefetchItemImages(items) {
+  const urls = [...new Set(
+    items
+      .map(it => (it && typeof it.image_url === 'string' ? it.image_url : ''))
+      .filter(u => /^https?:\/\//i.test(u))
+  )];
+  if (!urls.length) return;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < urls.length) await loadImageBuffer(urls[cursor++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(IMAGE_CONCURRENCY, urls.length) }, worker));
+}
+
 function safeOrderNumber(order, index) {
   const raw = String(order.order_number || '').trim();
   if (raw) return raw.replace(/[^A-Za-z0-9._-]/g, '_');
@@ -195,15 +247,25 @@ function drawInvoicePage(doc, order, items, store, pageInfo) {
   rows.forEach((item, idx) => {
     const name = String(item.product_name || item.name || '').trim() || '（冇名稱）';
     const spec = attributesText(item.sku_attributes);
+    const jan = String(item.barcode || '').trim();
+    const img = item.image_url ? imageCache.get(item.image_url) : null;
     const qty = Number(item.quantity) || 0;
     const unit = Number(item.unit_price) || 0;
     const subtotal = item.subtotal != null ? Number(item.subtotal) : unit * qty;
 
-    // 高度：商品名最長行數
+    // 商品欄：左邊縮圖（如有），右邊名稱 + JAN；冇圖就用返全闊
+    const thumb = img ? 30 : 0;
+    const nameX = left + 4 + (thumb ? thumb + 6 : 0);
+    const nameW = cols[0].width - 8 - (thumb ? thumb + 6 : 0);
+
+    // 高度：縮圖 / 商品名 + JAN 行數
     doc.font(font).fontSize(9);
-    const nameLines = doc.heightOfString(name, { width: cols[0].width - 8 });
+    const nameLines = doc.heightOfString(name, { width: nameW });
+    const janLines = jan ? doc.fontSize(7).heightOfString(`JAN ${jan}`, { width: nameW }) : 0;
+    const nameBlock = nameLines + (jan ? janLines + 3 : 0);
+    doc.fontSize(9);
     const specLines = spec ? doc.heightOfString(spec, { width: cols[1].width - 8 }) : 0;
-    const rowH = Math.max(18, nameLines + 8, specLines + 8, 18);
+    const rowH = Math.max(18, thumb ? thumb + 6 : 0, nameBlock + 8, specLines + 8);
 
     if (y + rowH > doc.page.height - doc.page.margins.bottom - 90) {
       doc.addPage();
@@ -211,11 +273,22 @@ function drawInvoicePage(doc, order, items, store, pageInfo) {
     }
     if (idx % 2 === 1) doc.rect(left, y, width, rowH).fill(ZEBRA);
 
+    // 產品縮圖（頂端對齊；圖唔支援就靜靜略過）
+    if (img) {
+      try {
+        doc.image(img, left + 4, y + 4, { fit: [thumb, thumb] });
+      } catch (_) { /* ignore unsupported image */ }
+    }
+
     doc.font(font).fontSize(9).fillColor(INK);
     let cx = left;
-    doc.text(name, cx + 4, y + 4, y + 4, { width: cols[0].width - 8 });
+    doc.text(name, nameX, y + 4, y + 4, { width: nameW });
+    if (jan) {
+      doc.fontSize(7).fillColor(INK_SOFT);
+      doc.text(`JAN ${jan}`, nameX, y + 4 + nameLines + 2, y + 4 + nameLines + 2, { width: nameW });
+    }
     cx += cols[0].width;
-    doc.fontSize(8).fillColor(INK_SOFT);
+    doc.font(font).fontSize(8).fillColor(INK_SOFT);
     doc.text(spec || '-', cx + 4, y + 4, y + 4, { width: cols[1].width - 8 });
     cx += cols[1].width;
     doc.fontSize(9).fillColor(INK);
@@ -307,18 +380,27 @@ function buildOrderInvoicePdf(orders, itemsByOrder, store) {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    try {
-      const list = orders;
-      const total = list.length;
-      list.forEach((order, index) => {
-        if (index > 0) doc.addPage();
-        const items = itemsByOrder.get(Number(order.id)) || [];
-        drawInvoicePage(doc, order, items, store, { page: index + 1, total });
-      });
-      doc.end();
-    } catch (err) {
-      reject(err);
-    }
+    (async () => {
+      try {
+        const list = orders;
+        const total = list.length;
+        // 先抓晒所有明細嘅產品圖（遠端 URL），之後同步繪畫
+        const allItems = [];
+        for (const order of list) {
+          const items = itemsByOrder.get(Number(order.id));
+          if (items && items.length) allItems.push(...items);
+        }
+        await prefetchItemImages(allItems);
+        list.forEach((order, index) => {
+          if (index > 0) doc.addPage();
+          const items = itemsByOrder.get(Number(order.id)) || [];
+          drawInvoicePage(doc, order, items, store, { page: index + 1, total });
+        });
+        doc.end();
+      } catch (err) {
+        reject(err);
+      }
+    })();
   });
 }
 
