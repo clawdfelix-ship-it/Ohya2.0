@@ -41,6 +41,24 @@ Disallow: /
 User-agent: geedoshopproductfinder
 Disallow: /
 
+User-agent: DataForSeoBot
+Disallow: /
+
+User-agent: BLEXBot
+Disallow: /
+
+User-agent: Barkrowler
+Disallow: /
+
+User-agent: magpie-crawler
+Disallow: /
+
+User-agent: ZoominfoBot
+Disallow: /
+
+User-agent: ImagesiftBot
+Disallow: /
+
 # AI crawlers（顯式歡迎）
 User-agent: GPTBot
 Allow: /

@@ -26,7 +26,7 @@ const { registerSitemapRoutes } = require('./routes/sitemap');
 const { normalizeMeasurementId } = require('./lib/ga4');
 const { buildTimeline, attachTimeline } = require('./lib/orderTimeline');
 const { fetchHtml, extractDescriptionFromDetailHtml } = require('./scripts/fetch-mzakka-description');
-const { loginLimiter, createAdminWriteMiddleware, webhookLimiter, cspReportLimiter } = require('./utils/security/rateLimiters');
+const { loginLimiter, createAdminWriteMiddleware, webhookLimiter, cspReportLimiter, createStorefrontReadLimiter } = require('./utils/security/rateLimiters');
 const { normalizeCspReports } = require('./utils/security/cspReport');
 const { storeInfo } = require('./utils/storeInfo');
 const { buildProductSearchCondition, productSearchLike } = require('./utils/productSearch');
@@ -303,7 +303,7 @@ const SCRAPER_UA_RE = /(python-requests|python-urllib|aiohttp|httpx|scrapy|curl\
 // 非必要 SEO／購物／反向連結爬蟲：實測佢哋不停枚舉唔同嘅 /product/<id>，每次首見都
 // 唔會 cache，令 function 每 1–3 分鐘查一次 DB，keep 住喚醒 Neon。呢啲 UA 唔會為網店
 // 帶嚟真實生意，一次過擋。Googlebot／Bingbot／Googlebot-Image／meta／Apple 預覽全部唔喺名單。
-const NONESSENTIAL_BOT_UA_RE = /(serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot|dotbot|mj12bot)/i;
+const NONESSENTIAL_BOT_UA_RE = /(serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot|dotbot|mj12bot|dataforseobot|blexbot|barkrowler|magpie-crawler|zoominfobot|imagesiftbot)/i;
 app.use((req, res, next) => {
   const method = String(req.method || 'GET').toUpperCase();
   if (method === 'GET' || method === 'HEAD') {
@@ -535,6 +535,33 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 app.use(express.static(path.join(__dirname, 'public')));
+// ★ 前台唯讀濫用防護（Phase 3，只喺 production 開）：針對 storefront 唯讀頁／公開 API
+// 做 per-IP 限速（每分鐘 150）。放喺所有 410 閘（UA／枚舉／複數路徑…）之後，所以被擋嘅
+// 請求唔會消耗額度；同時喺任何查 DB middleware 之前，命中即 429，完全唔查 DB。
+// 正規搜尋引擎／社交預覽 bot 用 UA 白名單放行（SEO 唔受影響）。真人瀏覽頻率遠低於門檻。
+const isStorefrontPublicReadPath = (p) => (
+  p === '/' || p === '/products' || p === '/products/'
+  || p.startsWith('/product/')
+  || p === '/guide' || p.startsWith('/guide/')
+  || p === '/wholesale'
+  || p === '/contact'
+  || p.startsWith('/api/products')
+  || p === '/api/brands'
+  || p.startsWith('/api/categories')
+  || p === '/api/product-tags'
+  || p.startsWith('/api/search-suggestions')
+);
+if (process.env.NODE_ENV === 'production') {
+  const storefrontReadLimiter = createStorefrontReadLimiter();
+  app.use((req, res, next) => {
+    const method = String(req.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') return next();
+    if (!isStorefrontPublicReadPath(String(req.path || ''))) return next();
+    const ua = req.get('user-agent') || '';
+    if (LEGIT_BOT_UA_RE.test(ua)) return next(); // 正規 bot：放行（SEO）
+    return storefrontReadLimiter(req, res, next);
+  });
+}
 app.use((req, res, next) => {
   res.locals.t = createTranslator({ locale: 'zh-HK', dict: dictZhHK });
   res.locals.store = storeInfo;
