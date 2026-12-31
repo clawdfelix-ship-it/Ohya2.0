@@ -15,11 +15,42 @@ const { verifyPaymeSignature } = require('../utils/webhookSignatures');
 module.exports = function (app, pool) {
   const requireAuth = require('./middleware/auth').requireAuth;
 
-  // 由回應文字判斷係唔係付款成功（避免誤將 PR001 已發起 / PR007 已過期當成功）
+  // 判斷係唔係「付款成功」。以 PayMe 官方 statusCode 為準：
+  //   付款請求 PR005＝已完成（成功）；交易 001＝Success。
+  // 有 statusCode 但唔係成功碼（例如 PR001 已發起 / PR007 已過期）一定當失敗；
+  // 只有完全冇 statusCode（例如 webhook 舊格式）才退返用文字判斷。
   function isPaymeSuccess(obj) {
     if (!obj) return false;
+    if (paymeClient.isPaymentRequestPaid(obj) || paymeClient.isTransactionSuccess(obj)) return true;
+    if (String(obj.statusCode || '').trim()) return false;
     const candidates = [obj.status, obj.paymentStatus, obj.statusDescription];
     return candidates.some((v) => /success|paid|completed/i.test(String(v || '')));
+  }
+
+  // 主動向 PayMe 查付款請求狀態對賬：PR005 就標記已付款。回傳 { applied, remote }。
+  // 用於 (1) GET 輪詢；(2) webhook 冇簽名時唔信 body、改為對賬。
+  async function reconcilePaymentRequest(order) {
+    const prId = order.payme_payment_request_id;
+    if (!paymeClient.isConfigured() || !prId || order.payment_status === 'paid') {
+      return { applied: false, remote: null };
+    }
+    try {
+      const remote = await paymeClient.getPaymentRequestStatus(prId);
+      if (paymeClient.isPaymentRequestPaid(remote)) {
+        const applied = await paymeService.applyPaid(pool, order.id, {
+          transactionId: paymeClient.extractTransactionId(remote, prId),
+          amount: remote.totalAmount || order.total_amount,
+          raw: remote,
+          note: 'PayMe 對賬確認付款',
+        });
+        if (applied.applied) await recordPaidAnalytics(order.id);
+        return { applied: applied.applied, remote };
+      }
+      return { applied: false, remote };
+    } catch (e) {
+      console.error('[payme] reconcile failed:', e.message);
+      return { applied: false, remote: null };
+    }
   }
 
   async function loadOwnedOrder(userId, id) {
@@ -85,21 +116,9 @@ module.exports = function (app, pool) {
       const prId = order.payme_payment_request_id;
       let remote = null;
       if (paymeClient.isConfigured() && prId && order.payment_status !== 'paid') {
-        try {
-          remote = await paymeClient.getPaymentRequestStatus(prId);
-          if (isPaymeSuccess(remote)) {
-            const applied = await paymeService.applyPaid(pool, id, {
-              transactionId: remote.transactionId || remote.transaction_id || prId,
-              amount: remote.totalAmount || order.total_amount,
-              raw: remote,
-              note: 'PayMe 對賬確認付款',
-            });
-            if (applied.applied) await recordPaidAnalytics(id);
-            order = await loadOwnedOrder(req.session.userId, id);
-          }
-        } catch (e) {
-          console.error('[payme] status poll failed:', e.message);
-        }
+        const r = await reconcilePaymentRequest(order);
+        remote = r.remote;
+        if (r.applied) order = await loadOwnedOrder(req.session.userId, id);
       }
 
       res.json({
@@ -156,9 +175,22 @@ module.exports = function (app, pool) {
         || (body.data && (body.data.paymentRequestId || body.data.payment_request_id));
       const eventType = String(req.headers['x-event-type'] || body.eventType || body.event || '').toLowerCase();
 
-      // 驗簽：已設定憑證時一律要驗；沙盒疑難排解可用 PAYME_WEBHOOK_SKIP_SIGNATURE=1（切勿在正式開啟）。
+      // 驗簽策略：
+      //   (a) 有 Signature header → 一定要驗，唔過即 401（唔可以信）。
+      //   (b) 冇 Signature header → 唔 401（否則若 PayMe 側唔簽就會全滅），
+      //       改為唔信 body、主動向 PayMe 查付款請求狀態對賬先至標記已付款。
+      //   沙盒疑難排解可用 PAYME_WEBHOOK_SKIP_SIGNATURE=1 完全跳過驗簽（切勿在正式開啟）。
       const skipVerify = String(process.env.PAYME_WEBHOOK_SKIP_SIGNATURE || '') === '1';
-      if (cfg.signingKey && !skipVerify) {
+      const hasSignature = Boolean(req.headers['signature']);
+      let verified = false;
+
+      if (skipVerify) {
+        console.warn('[payme] webhook 已跳過簽名驗證（PAYME_WEBHOOK_SKIP_SIGNATURE=1）');
+      } else if (hasSignature) {
+        if (!cfg.signingKey) {
+          console.warn('[payme] webhook 帶簽名但未設定 PAYME_SIGNING_KEY，無法驗證');
+          return res.status(401).json({ ok: false, error: 'signing key not configured' });
+        }
         const ok = verifyPaymeSignature({
           signingKey: cfg.signingKey,
           rawBody: req.rawBody,
@@ -170,12 +202,9 @@ module.exports = function (app, pool) {
           console.warn('[payme] webhook 簽名驗證失敗');
           return res.status(401).json({ ok: false, error: 'invalid signature' });
         }
-      } else if (!skipVerify) {
-        // 未設定 Signing Key：唔可以驗簽，唔會標記已付款（只記錄，等設定好憑證再對賬）。
-        console.warn('[payme] webhook 收到但 PayMe 憑證未設定，略過處理');
-        return res.json({ ok: true, skipped: true });
+        verified = true;
       } else {
-        console.warn('[payme] webhook 已跳過簽名驗證（PAYME_WEBHOOK_SKIP_SIGNATURE=1）');
+        console.warn('[payme] webhook 冇 Signature header：不 401，改為主動向 PayMe 對賬（唔信 body）');
       }
 
       const order = await paymeService.findOrderByPaymentRequestId(pool, prId);
@@ -183,12 +212,18 @@ module.exports = function (app, pool) {
         return res.json({ ok: true, ignored: 'order not found' });
       }
 
+      // 未經驗簽（又冇跳過驗證）：只信 PayMe 官方查詢結果，避免偽造 webhook 標記已付款。
+      if (!verified && !skipVerify) {
+        const { remote, applied } = await reconcilePaymentRequest(order);
+        return res.json({ ok: true, reconciled: true, success: paymeClient.isPaymentRequestPaid(remote), applied });
+      }
+
       const failed = /fail|error|cancel|reject|expire/.test(eventType);
       const success = !failed && (/success|paid|completed/.test(eventType) || isPaymeSuccess(body));
 
       if (success) {
         const applied = await paymeService.applyPaid(pool, order.id, {
-          transactionId: body.transactionId || body.transaction_id || prId,
+          transactionId: paymeClient.extractTransactionId(body, prId),
           amount: body.totalAmount || order.total_amount,
           raw: body,
           note: 'PayMe 付款成功（webhook）',

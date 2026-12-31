@@ -26,6 +26,41 @@ const DEFAULT_API_VERSION = '0.12';
 const DEFAULT_EFFECTIVE_DURATION = 600;
 const TOKEN_SAFETY_WINDOW_MS = 60 * 1000;
 
+// PayMe 官方 statusCode（v0.12 spec）
+//   付款請求：PR001 已發起(Active)、PR004 已中止(Aborted)、PR005 已完成(Completed)、PR007 已過期(Expired)
+//   交易　　：001 Success、002 Failure、003 Submitted
+//   交易類型：003 收款、004 退款、006 銀行轉賬、014 調整
+const PAYMENT_REQUEST_COMPLETED = 'PR005';
+const TRANSACTION_SUCCESS = '001';
+const TRANSACTION_TYPE_COLLECT = '003';
+
+/** 回應係唔係「付款請求已完成（即已收到錢）」。只認官方 PR005。 */
+function isPaymentRequestPaid(obj) {
+  if (!obj) return false;
+  return String(obj.statusCode || '').trim().toUpperCase() === PAYMENT_REQUEST_COMPLETED;
+}
+
+/** 回應係唔係「交易成功」。只認官方 001。 */
+function isTransactionSuccess(obj) {
+  if (!obj) return false;
+  return String(obj.statusCode || '').trim() === TRANSACTION_SUCCESS;
+}
+
+/**
+ * 由 GetPaymentRequestOutputModel 抽出真實交易 id。
+ * v0.12 回應冇 top-level transactionId，實際收款交易喺 transactions[]（type=003）；
+ * 抽唔到就退返 fallback（例如 paymentRequestId）。
+ */
+function extractTransactionId(obj, fallback) {
+  if (obj && Array.isArray(obj.transactions)) {
+    const collect = obj.transactions.find((t) => String(t && t.transactionType) === TRANSACTION_TYPE_COLLECT);
+    const picked = collect || obj.transactions[0];
+    if (picked && picked.transactionId) return picked.transactionId;
+  }
+  if (obj && (obj.transactionId || obj.transaction_id)) return obj.transactionId || obj.transaction_id;
+  return fallback;
+}
+
 function getConfig() {
   const raw = String(process.env.PAYME_API_URL || '').trim();
   const isLive = String(process.env.PAYME_ENV || '').trim().toLowerCase() === 'live';
@@ -188,14 +223,49 @@ async function createPaymentRequest(input) {
   return signedRequest('POST', '/payments/paymentrequests', { body: payload });
 }
 
-/** 查付款請求狀態（回應含 statusCode：PR001 已發起、PR007 已過期 …） */
+/** 查付款請求狀態（回應含 statusCode：PR001 已發起、PR005 已完成、PR007 已過期 …） */
 async function getPaymentRequestStatus(paymentRequestId) {
   return signedRequest('GET', `/payments/paymentrequests/${encodeURIComponent(paymentRequestId)}`);
 }
 
-/** 取消付款請求 */
+/** 取消付款請求（官方 v0.12 spec 用 PUT） */
 async function cancelPaymentRequest(paymentRequestId) {
-  return signedRequest('POST', `/payments/paymentrequests/${encodeURIComponent(paymentRequestId)}/cancel`);
+  return signedRequest('PUT', `/payments/paymentrequests/${encodeURIComponent(paymentRequestId)}/cancel`);
+}
+
+/** 查單筆交易詳情（v0.12：GET /payments/transactions/{transactionId}） */
+async function getTransactionDetail(transactionId) {
+  return signedRequest('GET', `/payments/transactions/${encodeURIComponent(transactionId)}`);
+}
+
+/**
+ * 按時間範圍查交易（v0.12：GET /payments/transactions，支援分頁）。
+ * @param {{from?:string,to?:string,startingAfter?:string,limit?:number}} [params]
+ */
+async function listTransactions(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.from) qs.set('from', params.from);
+  if (params.to) qs.set('to', params.to);
+  if (params.startingAfter) qs.set('startingAfter', params.startingAfter);
+  if (params.limit != null) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  return signedRequest('GET', `/payments/transactions${query ? `?${query}` : ''}`);
+}
+
+/**
+ * 建立退款（v0.12：POST /payments/transactions/{transactionId}/refunds）。
+ * @param {string} transactionId 原交易 id
+ * @param {{amount:number,currencyCode?:string,reasonCode:string,reasonMessage:string,reference?:string}} input
+ */
+async function postRefund(transactionId, input) {
+  const payload = {
+    amount: Number(input.amount),
+    currencyCode: input.currencyCode || 'HKD',
+    reasonCode: String(input.reasonCode),
+    reasonMessage: String(input.reasonMessage),
+  };
+  if (input.reference) payload.reference = String(input.reference);
+  return signedRequest('POST', `/payments/transactions/${encodeURIComponent(transactionId)}/refunds`, { body: payload });
 }
 
 module.exports = {
@@ -208,4 +278,10 @@ module.exports = {
   createPaymentRequest,
   getPaymentRequestStatus,
   cancelPaymentRequest,
+  getTransactionDetail,
+  listTransactions,
+  postRefund,
+  isPaymentRequestPaid,
+  isTransactionSuccess,
+  extractTransactionId,
 };
