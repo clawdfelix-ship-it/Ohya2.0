@@ -92,7 +92,10 @@ function createPool() {
     async query(sql, values = []) {
       calls.push({ sql, values });
       if (/SELECT COUNT\(\*\) FROM products/.test(sql)) return { rows: [{ count: '1' }] };
-      if (/SUM\(stock\) as total_stock FROM product_skus/.test(sql)) return { rows: [{ total_stock: '5' }] };
+      // route 已由「每件商品一次」改為單一 GROUP BY 查詢（拆 N+1），呢度要 match 新 SQL。
+      if (/SUM\(stock\)::int AS total_stock[\s\S]*FROM product_skus/.test(sql)) {
+        return { rows: [{ product_id: 106703, total_stock: 5 }] };
+      }
       if (/FROM product_skus WHERE product_id/.test(sql)) {
         return { rows: [{ id: 1, product_id: 106703, sku: 'SKU1', price: '278.67', stock: 5, is_active: true }] };
       }

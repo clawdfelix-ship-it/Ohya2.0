@@ -2,10 +2,21 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const Module = require('node:module');
 const session = require('express-session');
 
 const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
+
+// v2 JS 握手：cookie 值係 server HMAC 簽名 `v1.<ts36>.<sig>`（見 app.js jshSign）。
+// 測試固定 JSH_SECRET，令測試可以自製一個「有效」簽名 cookie 去驗放行路徑。
+const TEST_JSH_SECRET = 'test-jsh-secret';
+
+function signedJshCookie() {
+  const ts = Date.now().toString(36);
+  const sig = crypto.createHmac('sha256', TEST_JSH_SECRET).update('v1.' + ts).digest('hex').slice(0, 32);
+  return `__jsh=v1.${ts}.${sig}`;
+}
 
 function productRow(id, stock) {
   return {
@@ -34,10 +45,14 @@ async function withProdApp(callback) {
   const originalLoad = Module._load;
   const originalDatabaseUrl = process.env.DATABASE_URL;
   const originalNodeEnv = process.env.NODE_ENV;
+  const originalJshSecret = process.env.JSH_SECRET;
+  const originalSnapshot = process.env.STOREFRONT_SNAPSHOT;
   let app;
   try {
     process.env.DATABASE_URL = 'postgres://jsh-test.invalid/ohya';
     process.env.NODE_ENV = 'production';
+    process.env.JSH_SECRET = TEST_JSH_SECRET; // 對齊簽名 cookie 測試
+    process.env.STOREFRONT_SNAPSHOT = '0'; // 呢個測試睇握手閘，用 stub DB 而非快照
     Module._load = function (request, parent, isMain) {
       if (request === './utils/getPool') {
         return { getConnectionString: () => process.env.DATABASE_URL, getPool: () => pool };
@@ -53,6 +68,10 @@ async function withProdApp(callback) {
     else process.env.DATABASE_URL = originalDatabaseUrl;
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalNodeEnv;
+    if (originalJshSecret === undefined) delete process.env.JSH_SECRET;
+    else process.env.JSH_SECRET = originalJshSecret;
+    if (originalSnapshot === undefined) delete process.env.STOREFRONT_SNAPSHOT;
+    else process.env.STOREFRONT_SNAPSHOT = originalSnapshot;
   }
   const server = app.listen(0, '127.0.0.1');
   try {
@@ -73,7 +92,8 @@ test('JS 握手閘：冇 cookie 嘅 storefront HTML 收到 challenge（唔會渲
         assert.equal(res.headers.get('x-js-handshake'), 'required', `${path} 應該標示需要 JS 握手`);
         assert.match(res.headers.get('cache-control') || '', /no-store/, 'challenge 要 no-store 先唔會污染 edge cache');
         const body = await res.text();
-        assert.match(body, /__jsh=1/, 'challenge 要種 __jsh cookie');
+        assert.match(body, /name="jshn"/, 'challenge 要帶 server 簽名 nonce');
+        assert.match(body, /__jsh\?n=/, 'challenge 要叫瀏覽器去 /__jsh 換簽名 cookie');
       }
     });
   });
@@ -103,7 +123,7 @@ test('/api/session 唔應該觸發匯率 DB 查詢（避免有 JS 爬蟲喚醒 N
 test('JS 握手閘：帶 __jsh cookie 或者正規 bot 就放行真頁面',
   { concurrency: false, timeout: 15000 }, async () => {
     await withProdApp(async (base) => {
-      const withCookie = await fetch(base + '/', { headers: { cookie: '__jsh=1', 'user-agent': CHROME_UA } });
+      const withCookie = await fetch(base + '/', { headers: { cookie: signedJshCookie(), 'user-agent': CHROME_UA } });
       assert.equal(withCookie.status, 200);
       assert.equal(withCookie.headers.get('x-js-handshake'), null);
       const html = await withCookie.text();
