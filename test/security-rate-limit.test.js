@@ -50,3 +50,41 @@ test('robots.txt：封鎖非必要爬蟲（含新增名單）', () => {
   assert.match(txt, /User-agent:\s*GPTBot\s*\nAllow: \//);
   assert.match(txt, /Sitemap: https:\/\/www\.ohyagroups\.com\/sitemap\.xml/);
 });
+
+test('vercel.json：WAF 邊緣擋爬蟲（deny）唔會誤傷 cron／API／webhook', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8'));
+  const rule = config.routes.find((r) => r.mitigate);
+  assert.ok(rule, '缺咗 WAF mitigate 規則');
+  assert.deepEqual(rule.mitigate, { action: 'deny' }, 'mitigate 只支援 deny/challenge');
+  assert.equal(rule.has[0].type, 'header');
+  assert.equal(rule.has[0].key, 'user-agent');
+
+  const uaRe = new RegExp(rule.has[0].value, 'i');
+  // 非瀏覽器工具／非必要爬蟲 → 應該命中（deny）
+  for (const ua of [
+    'curl/8.4.0', 'python-requests/2.31', 'Go-http-client/1.1',
+    'Mozilla/5.0 (compatible; SemrushBot/7~bl)', 'Mozilla/5.0 (compatible; AhrefsBot/7.0)',
+  ]) {
+    assert.match(ua, uaRe, `${ua} 應該被 WAF 擋`);
+  }
+  // 正規搜尋引擎／社交預覽／Vercel cron → 唔可以命中（放行）
+  for (const ua of [
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'Mozilla/5.0 (compatible; bingbot/2.0)',
+    'facebookexternalhit/1.1',
+    'vercel-cron/1.0',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36',
+  ]) {
+    assert.doesNotMatch(ua, uaRe, `${ua} 唔應該被 WAF 擋`);
+  }
+
+  // cron／內部 job／webhook 路徑必須排除（唔會 challenge／deny）。Vercel 對 src 係整條路徑
+  // 全匹配，所以測試要自己加 ^...$ 錨定。
+  const srcRe = new RegExp(`^${rule.src}$`);
+  for (const p of ['/api/internal/jobs/daily-sync/refresh', '/api/products', '/webhooks/fps-payme']) {
+    assert.doesNotMatch(p, srcRe, `${p} 應該排除喺 WAF 之外`);
+  }
+  for (const p of ['/', '/products', '/product/334153', '/guide', '/contact']) {
+    assert.match(p, srcRe, `${p} 應該受 WAF 覆蓋`);
+  }
+});

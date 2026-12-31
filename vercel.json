@@ -69,6 +69,18 @@
     { "src": "/health", "status": 404 },
     { "src": "/api/health/(.+)", "status": 404 },
     {
+      "src": "/((?!api/|webhooks/).*)",
+      "methods": ["GET", "HEAD"],
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(python-requests|python-urllib|aiohttp|httpx|scrapy|curl/|wget/|go-http-client|libwww|okhttp|axios/|node-fetch|guzzle|httpclient|serankingbacklinksbot|geedoshopproductfinder|semrushbot|petalbot|bytespider|ahrefsbot|dotbot|mj12bot|dataforseobot|blexbot|barkrowler|magpie-crawler|zoominfobot|imagesiftbot)"
+        }
+      ],
+      "mitigate": { "action": "deny" }
+    },
+    {
       "src": "/(.*)",
       "has": [{ "type": "host", "value": "^(?:(?:www\\.)?ohyagroups\\.net|ohyagroups\\.com)$" }],
       "dest": "/api/index.js"
