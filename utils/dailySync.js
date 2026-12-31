@@ -362,7 +362,38 @@ async function processPendingAndRebuild(pool) {
   };
 }
 
+// 路線1：夜市同步完結後，best-effort 觸發 Vercel Deploy Hook，令 build 快照重建
+// （redeploy → installCommand 重跑 build-storefront-snapshot.js → 新貨入快照）。
+// 只喺 phase 2 真正匯入到新貨（imported > 0）先由 caller 觸發，避免三個 process cron
+// 晚晚重複 redeploy。冇設 VERCEL_DEPLOY_HOOK_URL 就靜靜略過，唔會影響同步回應。
+async function triggerSnapshotRedeploy(log = true) {
+  const url = String(process.env.VERCEL_DEPLOY_HOOK_URL || '').trim();
+  if (!url) {
+    if (log) console.log('[snapshot] 未設定 VERCEL_DEPLOY_HOOK_URL → 略過 redeploy 觸發。');
+    return false;
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = https.request(url, { method: 'POST', timeout: 8000 }, (res) => {
+        res.resume();
+        if (log) console.log(`[snapshot] Deploy Hook 回應 HTTP ${res.statusCode}`);
+        resolve(res.statusCode >= 200 && res.statusCode < 300);
+      });
+      req.on('timeout', () => req.destroy(new Error('deploy hook timeout')));
+      req.on('error', (err) => {
+        if (log) console.warn('[snapshot] Deploy Hook 觸發失敗：', (err && err.message) || err);
+        resolve(false);
+      });
+      req.end();
+    } catch (err) {
+      if (log) console.warn('[snapshot] Deploy Hook 觸發異常：', (err && err.message) || err);
+      resolve(false);
+    }
+  });
+}
+
 module.exports = {
   refreshArrivalOrder,
   processPendingAndRebuild,
+  triggerSnapshotRedeploy,
 };

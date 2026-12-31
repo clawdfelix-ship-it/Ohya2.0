@@ -9,7 +9,7 @@
  */
 
 module.exports = function registerDailySyncRoutes(app, pool) {
-  const { refreshArrivalOrder, processPendingAndRebuild } = require('../utils/dailySync');
+  const { refreshArrivalOrder, processPendingAndRebuild, triggerSnapshotRedeploy } = require('../utils/dailySync');
 
   function getConfiguredSecrets() {
     return Array.from(
@@ -53,6 +53,12 @@ module.exports = function registerDailySyncRoutes(app, pool) {
       const result = phase === 'refresh'
         ? await refreshArrivalOrder(pool)
         : await processPendingAndRebuild(pool);
+      // 路線1：phase 2 真係匯入到新貨先 best-effort 觸發 redeploy（重建 build 快照）。
+      // 用 await 令請求完結前一定送出（serverless 回應後會 freeze），但 helper 內部
+      // 8 秒 timeout＋catch，唔會拖爆函數或令同步失敗。
+      if (phase === 'process' && result && Number(result.imported) > 0) {
+        await triggerSnapshotRedeploy();
+      }
       res.json({ ok: true, phase, result });
     } catch (err) {
       console.error(`Daily sync ${phase} failed:`, err);

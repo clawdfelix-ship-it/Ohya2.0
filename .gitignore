@@ -39,6 +39,10 @@ data/*sample*.json
 .vercel
 .env*
 
+# 路線1 storefront 快照（build 期由 Neon 重生，唔入 repo）
+data/storefront-snapshot.json
+data/storefront-detail/
+
 # mzakka taxonomy research HTML cache + intermediate artifacts
 tmp/mzakka-tax-cache/
 tmp/*.json

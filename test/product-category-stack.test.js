@@ -27,7 +27,12 @@ test('sample listing demonstrates multiple real category links without changing 
 
 test('sample category links resolve a matching label for a product with multiple tags', () => {
   const app = read('app.js');
-  const sampleRoute = app.slice(app.indexOf("app.get('/products'"), app.indexOf('const page = Math.max'));
+  // 用真實 route 簽名做 start，配合樣本 route 之後、DB 分頁之前嘅 offset 行做 end，
+  // 免得其他 route／註解內嘅 `const page = Math.max` 提早截斷切片。
+  const sampleRoute = app.slice(
+    app.indexOf("app.get('/products', async (req, res) => {"),
+    app.indexOf('const offset = (page - 1) * perPage')
+  );
   assert.match(sampleRoute, /categoryTags[\s\S]*find\(tag => tag\.slug === selectedCategorySlug\)\?\.name/,
     'a secondary sample tag must supply the selected category heading, not fall back to all products');
 });

@@ -1,13 +1,15 @@
 {
   "version": 2,
-  "installCommand": "npm install --omit=dev",
+  "installCommand": "npm install --omit=dev && node scripts/build-storefront-snapshot.js",
   "builds": [
     {
       "src": "api/index.js",
       "use": "@vercel/node",
       "config": {
         "includeFiles": [
-          "node_modules/pdfkit/js/standard-fonts/**"
+          "node_modules/pdfkit/js/standard-fonts/**",
+          "data/storefront-snapshot.json",
+          "data/storefront-detail/**"
         ],
         "excludeFiles": [
           "public/**",

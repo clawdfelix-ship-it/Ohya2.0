@@ -37,6 +37,7 @@ const {
   withInStockSpecial,
   sampleInStockProducts,
 } = require('./utils/inStock');
+const storefrontSnapshot = require('./utils/storefrontSnapshot');
 
 let cachedSharp;
 function getSharp() {
@@ -1110,6 +1111,85 @@ async function loadStorefrontHomeModules() {
   return partitionHomeModules(result.rows);
 }
 
+// 商品列表頁 render：即時 DB 路徑同路線1 快照路徑共用，確保 SEO 判斷完全一致。
+function renderStorefrontProducts(res, {
+  products,
+  selectedCategory,
+  selectedCategorySlug,
+  dynamicSection,
+  page,
+  totalPages,
+  total,
+  perPage,
+  q,
+  sort,
+  minPrice,
+  maxPrice,
+  inStockOnly,
+  explicitSort,
+  priceBounds,
+}) {
+  // 品類頁 SEO 策略：
+  // - 頂層 storefront 分類 = SEO 資產 → index,follow（係「飛機杯/潤滑液」呢類搜尋字嘅 landing page）
+  // - 搜尋字、分頁、價錢篩選、排序、子分類 → noindex,follow（避免 duplicate / thin content）
+  const { getCategoryContent, getCategoryGuideUrl } = require('./utils/categoryContent');
+  const catContent = getCategoryContent(selectedCategorySlug);
+  const hasNarrowFilters = !!(q || page > 1 || minPrice > 0 || maxPrice != null || inStockOnly || explicitSort);
+  const isSubCategory = selectedCategorySlug && selectedCategorySlug !== 'all'
+    && !catContent; // 子分類（sf-xxx-NNNNN）冇自訂內容 → 視作 thin content
+  const shouldIndex = !hasNarrowFilters && !isSubCategory;
+
+  let productsSeo;
+  if (q) {
+    productsSeo = {
+      description: `搜尋「${q}」- 香港成人用品、情趣用品 | OHYA2.0`,
+      canonical: '/products',
+      robots: 'noindex,follow',
+    };
+  } else if (catContent && selectedCategorySlug !== 'all') {
+    // 頂層品類：關鍵字-rich title + description（同時 override <title>）
+    productsSeo = {
+      title: `${catContent.titleSuffix} · 香港成人用品 | OHYA2.0`,
+      description: catContent.description,
+      canonical: `/products?category=${selectedCategorySlug}`,
+      robots: shouldIndex ? 'index,follow' : 'noindex,follow',
+    };
+  } else {
+    productsSeo = {
+      description: '香港成人用品、情趣用品網店：日本正貨飛機杯、潤滑液、震動棒、避孕套、情趣內衣、SM用品、後庭用品齊全。香港倉庫現貨，順豐保密包裝到付。',
+      canonical: '/products',
+      robots: shouldIndex ? 'index,follow' : 'noindex,follow',
+    };
+  }
+  // 品類介紹文（E-E-A-T 內容）傳入 template
+  const categoryIntro = catContent && catContent.intro ? catContent.intro : null;
+  // 對應選購指南 URL（例如 /products?category=storefront-onahole → /guide/how-to-choose-onahole-2026）
+  const categoryGuideUrl = getCategoryGuideUrl(selectedCategorySlug);
+
+  res.render('products', {
+    title: catContent ? catContent.titleSuffix : (selectedCategory === '全部商品' ? '全部商品' : selectedCategory),
+    products,
+    categories: res.locals.categories,
+    user: res.locals.user,
+    formatPrice,
+    selectedCategory,
+    selectedCategorySlug,
+    page,
+    totalPages,
+    total,
+    perPage,
+    q,
+    sort,
+    minPrice: minPrice > 0 ? minPrice : null,
+    maxPrice,
+    inStockOnly,
+    priceBounds,
+    seo: productsSeo,
+    categoryIntro,
+    categoryGuideUrl,
+  });
+}
+
 app.use(async (req, res, next) => {
   // storefront 瀏覽頁（首頁／列表／產品詳情）＝統一匿名 shell：容許 Vercel edge cache 6 小時。
   // 因為 csurf 已對呢啲 GET 跳過（見 isCacheableStorefrontGet），response 唔會有 Set-Cookie，
@@ -1136,8 +1216,13 @@ app.use(async (req, res, next) => {
   // health 探測（/api/health 同別名）同內建 jobs（/api/internal/*）唔使 storefront
   // 嘅積分 config，直接跳過 DB 以免白白喚醒 Neon。
   const skipStorefrontDb = shouldSkipRuntimeRate(req.path);
+  // 路線1：有 bundled JSON 快照就入快照模式，storefront 全段零 DB。
+  const snapshotLight = storefrontSnapshot.isSnapshotMode() ? storefrontSnapshot.getLight() : null;
   try {
-    if (connectionString && !skipStorefrontDb) {
+    if (snapshotLight) {
+      // 積分設定由 build 期寫入快照，直接用，唔查 DB。
+      res.locals.pointsCfg = snapshotLight.pointsCfg || null;
+    } else if (connectionString && !skipStorefrontDb) {
       const nowCfg = Date.now();
       if (!pointsCfgCache.value || nowCfg - pointsCfgCache.at > pointsCfgCacheTtlMs) {
         const pointsService = require('./lib/pointsService');
@@ -1163,6 +1248,14 @@ app.use(async (req, res, next) => {
   // Header 分組下拉/autocomplete 嘅安全預設，避免其他頁面冇傳變數時 render 爆
   res.locals.selectedCategorySlug = 'all';
   res.locals.q = '';
+
+  // 路線1：快照模式直接用 build 期嘅分類樹，零 DB。
+  if (snapshotLight) {
+    res.locals.categories = snapshotLight.categories.flat;
+    res.locals.categoriesTree = snapshotLight.categories.tree;
+    res.locals.categorySpecials = snapshotLight.categories.specials || [];
+    return next();
+  }
 
   if (!connectionString || skipStorefrontDb) {
     const sampleCategoryData = getSampleCategoryData();
@@ -1234,6 +1327,26 @@ app.use(async (req, res, next) => {
         description: '香港成人用品、情趣用品網店。日本正貨飛機杯、潤滑液、震動棒、避孕套、情趣內衣、SM用品直送入港，香港倉庫現貨，順豐保密包裝到付，7–10 個工作天到貨。14 年日本入口經驗，池袋實店每週直飛。',
         jsonLd: [orgSchema, websiteSchema],
       };
+
+      // 路線1：快照模式 → 用 build 期備好嘅首頁資料 render，零 DB。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        const home = storefrontSnapshot.getLight().home || {};
+        const snapHomeModules = home.homeModules || getFallbackHomeModules();
+        res.locals.homeModules = snapHomeModules;
+        return res.render('index', {
+          title: '香港成人用品・情趣用品丨日本正貨入口丨OHYA2.0',
+          user: req.session && req.session.userId ? { id: req.session.userId, isAdmin: req.session.isAdmin } : null,
+          formatPrice,
+          homeModules: snapHomeModules,
+          rankingProducts: mapRowsToRankingProducts(home.rankingProducts || [], { toProxyUrl: app.locals.toProxyUrl }),
+          newProducts: mapRowsToRankingProducts(home.newProducts || [], { toProxyUrl: app.locals.toProxyUrl }),
+          inStockProducts: mapRowsToRankingProducts(home.inStockProducts || [], { toProxyUrl: app.locals.toProxyUrl }),
+          hasRanking: !!home.hasRanking,
+          holidaysMap,
+          seo: homeSeo,
+          guidePosts: home.guidePosts || [],
+        });
+      }
 
       if (!connectionString) {
         const featuredProducts = getSampleProducts();
@@ -1399,6 +1512,39 @@ app.use(async (req, res, next) => {
     try {
       const explicitSort = typeof req.query.sort === 'string' && req.query.sort.trim() !== '';
       const sort = normalizeProductsSort(req.query.sort);
+
+      // 路線1：快照模式 → 全部喺記憶體過濾／排序／分頁，零 DB。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        const page = Math.max(1, parseInt(req.query.page) || 1);
+        const perPage = 24;
+        const categoryFilter = typeof req.query.category === 'string' ? req.query.category : null;
+        const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+        const minPrice = Math.max(0, parseFloat(req.query.min_price) || 0);
+        const maxPriceParsed = parseFloat(req.query.max_price);
+        const maxPrice = Number.isFinite(maxPriceParsed) && maxPriceParsed > 0 ? maxPriceParsed : null;
+        const inStockOnly = req.query.in_stock === '1' || isInStockCategory(req.query.category);
+        const snap = storefrontSnapshot.listProducts({
+          category: categoryFilter, q, sort, page, perPage, minPrice, maxPrice, inStockOnly,
+        });
+        return renderStorefrontProducts(res, {
+          products: snap.rows.map(r => mapDbProductToStorefrontProduct(r, { toProxyUrl: app.locals.toProxyUrl })),
+          selectedCategory: snap.selectedCategory,
+          selectedCategorySlug: snap.selectedCategorySlug,
+          dynamicSection: snap.dynamicSection,
+          page,
+          totalPages: snap.totalPages,
+          total: snap.total,
+          perPage,
+          q,
+          sort,
+          minPrice,
+          maxPrice,
+          inStockOnly,
+          explicitSort,
+          priceBounds: snap.priceBounds,
+        });
+      }
+
       if (!connectionString) {
         const categoryFilter = typeof req.query.category === 'string' ? req.query.category : null;
         const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -1678,63 +1824,22 @@ app.use(async (req, res, next) => {
       // 品類頁 SEO 策略：
       // - 頂層 storefront 分類 = SEO 資產 → index,follow（係「飛機杯/潤滑液」呢類搜尋字嘅 landing page）
       // - 搜尋字、分頁、價錢篩選、排序、子分類 → noindex,follow（避免 duplicate / thin content）
-      const { getCategoryContent } = require('./utils/categoryContent');
-      const catContent = getCategoryContent(selectedCategorySlug);
-      const isTopLevelStorefront = !!(catContent && !dynamicSection);
-      const hasNarrowFilters = !!(q || page > 1 || minPrice > 0 || maxPrice != null || inStockOnly || explicitSort);
-      const isSubCategory = selectedCategorySlug && selectedCategorySlug !== 'all'
-        && !catContent; // 子分類（sf-xxx-NNNNN）冇自訂內容 → 視作 thin content
-      const shouldIndex = !hasNarrowFilters && !isSubCategory;
-
-      let productsSeo;
-      if (q) {
-        productsSeo = {
-          description: `搜尋「${q}」- 香港成人用品、情趣用品 | OHYA2.0`,
-          canonical: '/products',
-          robots: 'noindex,follow',
-        };
-      } else if (catContent && selectedCategorySlug !== 'all') {
-        // 頂層品類：關鍵字-rich title + description（同時 override <title>）
-        productsSeo = {
-          title: `${catContent.titleSuffix} · 香港成人用品 | OHYA2.0`,
-          description: catContent.description,
-          canonical: `/products?category=${selectedCategorySlug}`,
-          robots: shouldIndex ? 'index,follow' : 'noindex,follow',
-        };
-      } else {
-        productsSeo = {
-          description: '香港成人用品、情趣用品網店：日本正貨飛機杯、潤滑液、震動棒、避孕套、情趣內衣、SM用品、後庭用品齊全。香港倉庫現貨，順豐保密包裝到付。',
-          canonical: '/products',
-          robots: shouldIndex ? 'index,follow' : 'noindex,follow',
-        };
-      }
-      // 品類介紹文（E-E-A-T 內容）傳入 template
-      const categoryIntro = catContent && catContent.intro ? catContent.intro : null;
-      // 對應選購指南 URL（例如 /products?category=storefront-onahole → /guide/how-to-choose-onahole-2026）
-      const { getCategoryGuideUrl } = require('./utils/categoryContent');
-      const categoryGuideUrl = getCategoryGuideUrl(selectedCategorySlug);
-
-      res.render('products', {
-        title: catContent ? catContent.titleSuffix : (selectedCategory === '全部商品' ? '全部商品' : selectedCategory),
+      return renderStorefrontProducts(res, {
         products,
-        categories: res.locals.categories,
-        user: res.locals.user,
-        formatPrice,
         selectedCategory,
         selectedCategorySlug,
+        dynamicSection,
         page,
         totalPages,
         total,
         perPage,
         q,
         sort,
-        minPrice: minPrice > 0 ? minPrice : null,
+        minPrice,
         maxPrice,
         inStockOnly,
+        explicitSort,
         priceBounds,
-        seo: productsSeo,
-        categoryIntro,
-        categoryGuideUrl,
       });
     } catch (err) {
       console.error('Products page error:', err);
@@ -1888,6 +1993,41 @@ app.use(async (req, res, next) => {
     try {
       const id = parseInt(req.params.id);
       if (!Number.isFinite(id)) return res.redirect('/products');
+
+      // 路線1：快照模式 → 由 bundled 快照砌詳情（畫廊／分節／JAN／相關指南／評價），零 DB。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        const detail = storefrontSnapshot.getProductDetail(id);
+        if (!detail) return res.redirect('/products');
+        const { row, shard, relatedRows } = detail;
+        const product = mapDbProductToStorefrontProduct(
+          { ...row, gallery_images: shard.gallery_images || [] },
+          { toProxyUrl: app.locals.toProxyUrl }
+        );
+        product.sections = shard.sections || [];
+        product.janCodes = shard.janCodes || [];
+        const relatedProducts = relatedRows.map(r =>
+          mapDbProductToStorefrontProduct(r, { toProxyUrl: app.locals.toProxyUrl })
+        );
+        const reviews = shard.reviews || [];
+        const reviewCount = reviews.length;
+        const reviewAvg = reviewCount
+          ? Math.round((reviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / reviewCount) * 10) / 10
+          : 0;
+        return res.render('product', {
+          title: product.name,
+          product,
+          relatedProducts,
+          relatedGuides: shard.relatedGuides || [],
+          reviews,
+          reviewCount,
+          reviewAvg,
+          googleReviews: storefrontSnapshot.getLight().googleReviews || null,
+          user: res.locals.user,
+          formatPrice,
+          selectedCategorySlug: product.categorySlug || null,
+          seo: buildProductSeo(product),
+        });
+      }
 
       if (!connectionString) {
         const allProducts = getSampleProducts();
