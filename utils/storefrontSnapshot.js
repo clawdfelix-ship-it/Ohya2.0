@@ -311,6 +311,12 @@ function getGuideRelatedProduct(postId) {
   return light.guideRelatedProduct[String(postId)] || null;
 }
 
+// Sitemap 產品清單（build 期抽好嘅 {id, updated_at}），runtime 零 DB 出 /sitemap*.xml。
+function getSitemapProducts() {
+  const light = loadLight();
+  return (light && light.sitemapProducts) || [];
+}
+
 // 公開商品投影：鏡像 utils/publicProductColumns.js 白名單 + brand_name/category_name/total_stock。
 // name_zh_hk / description_zh_hk 複用合併後嘅 name / description（見 builder 註解）。
 function publicProductFromRow(row, shard) {
@@ -476,6 +482,7 @@ module.exports = {
   getGuides,
   getGuideBySlug,
   getGuideRelatedProduct,
+  getSitemapProducts,
   listApiProducts,
   featuredApiProducts,
   getApiProductBySlug,

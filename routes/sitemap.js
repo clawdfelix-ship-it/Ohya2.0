@@ -18,9 +18,13 @@
 //   GET /sitemap-products-:shard(\\d+).xml -> 產品分片（每片 <= 5,000）
 
 const sitemapLib = require('../lib/sitemap');
+const storefrontSnapshot = require('../utils/storefrontSnapshot');
 
 // ⚠️ 單引號字串要寫兩個反斜線，先會傳出真正嘅 regex `\d`
 const PRODUCT_SHARD_ROUTE = '/sitemap-products-:shard(\\d+).xml';
+
+// CDN／瀏覽器快取：sitemap 一晚更新一次（快照），可以放心長 cache。
+const SITEMAP_CACHE_CONTROL = 'public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400';
 
 function canonicalBase(res) {
   return res.locals.seoCanonicalBase || process.env.SEO_CANONICAL_BASE || 'https://www.ohyagroups.com';
@@ -40,7 +44,12 @@ function registerSitemapRoutes(app, deps = {}) {
     const lastmod = new Date().toISOString().slice(0, 10);
     const sitemaps = [{ loc: base + '/sitemap-pages.xml', lastmod }];
     let productShards = 0;
-    if (connectionString && pool) {
+
+    if (storefrontSnapshot.isSnapshotMode()) {
+      // 快照模式：產品 id 清單 build 期已抽好，零 DB。
+      const ids = storefrontSnapshot.getSitemapProducts().map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
+      productShards = sitemapLib.shardProductIds(ids).length;
+    } else if (connectionString && pool) {
       try {
         const idsRes = await pool.query(sitemapLib.buildSitemapProductsSql(), [sitemapLib.maxProductUrls()]);
         const ids = (idsRes.rows || []).map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
@@ -53,7 +62,7 @@ function registerSitemapRoutes(app, deps = {}) {
       sitemaps.push({ loc: base + '/sitemap-products-' + i + '.xml', lastmod });
     }
     res.set('Content-Type', 'application/xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=3600');
+    res.set('Cache-Control', SITEMAP_CACHE_CONTROL);
     res.send(sitemapLib.buildSitemapIndexXml(sitemaps));
   });
 
@@ -61,7 +70,10 @@ function registerSitemapRoutes(app, deps = {}) {
   app.get('/sitemap-pages.xml', async (req, res) => {
     const base = canonicalBase(res);
     const guides = [];
-    if (connectionString && pool) {
+    if (storefrontSnapshot.isSnapshotMode()) {
+      // 快照模式：指南清單 build 期已抽好（guides 已含 slug / publish_at），零 DB。
+      guides.push(...storefrontSnapshot.getGuides());
+    } else if (connectionString && pool) {
       try {
         const r = await pool.query(
           `SELECT slug, updated_at, publish_at FROM blog_posts WHERE status = 'published' ORDER BY publish_at DESC NULLS LAST LIMIT 500`
@@ -73,7 +85,7 @@ function registerSitemapRoutes(app, deps = {}) {
     }
     const entries = sitemapLib.buildPagesEntries(guides, base);
     res.set('Content-Type', 'application/xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=3600');
+    res.set('Cache-Control', SITEMAP_CACHE_CONTROL);
     res.send(sitemapLib.buildUrlSetXml(entries));
   });
 
@@ -82,7 +94,12 @@ function registerSitemapRoutes(app, deps = {}) {
     const base = canonicalBase(res);
     const shardNo = parseInt(req.params.shard, 10);
     let entries = [];
-    if (connectionString && pool && shardNo >= 1) {
+    if (storefrontSnapshot.isSnapshotMode() && shardNo >= 1) {
+      // 快照模式：直接由 build 期抽好嘅 row 切分片，零 DB。
+      const shards = sitemapLib.shardProductIds(storefrontSnapshot.getSitemapProducts());
+      const shard = shards.find((s) => s.index === shardNo);
+      if (shard) entries = sitemapLib.buildProductEntries(shard.ids, base);
+    } else if (connectionString && pool && shardNo >= 1) {
       try {
         const idsRes = await pool.query(sitemapLib.buildSitemapProductsSql(), [sitemapLib.maxProductUrls()]);
         const ids = (idsRes.rows || []).map((r) => Number(r.id)).filter((n) => Number.isFinite(n));
@@ -93,12 +110,10 @@ function registerSitemapRoutes(app, deps = {}) {
             `SELECT id, updated_at FROM products WHERE id = ANY($1::int[])`,
             [shard.ids]
           );
+          // ANY() 唔保證次序，按 shard.ids 排返，行為同改動前一模一樣。
           const byId = new Map((rowsRes.rows || []).map((r) => [Number(r.id), r]));
-          entries = shard.ids.map((id) => {
-            const row = byId.get(id);
-            const lastmod = row && row.updated_at ? new Date(row.updated_at).toISOString().slice(0, 10) : null;
-            return { loc: base + '/product/' + id, lastmod, changefreq: 'weekly', priority: '0.8' };
-          });
+          const ordered = shard.ids.map((id) => byId.get(Number(id)) || { id, updated_at: null });
+          entries = sitemapLib.buildProductEntries(ordered, base);
         }
       } catch (e) {
         console.error('sitemap product shard query failed:', e.message);
@@ -108,7 +123,7 @@ function registerSitemapRoutes(app, deps = {}) {
       return res.status(404).type('application/xml; charset=utf-8').send(sitemapLib.buildUrlSetXml([]));
     }
     res.set('Content-Type', 'application/xml; charset=utf-8');
-    res.set('Cache-Control', 'public, max-age=3600');
+    res.set('Cache-Control', SITEMAP_CACHE_CONTROL);
     res.send(sitemapLib.buildUrlSetXml(entries));
   });
 }

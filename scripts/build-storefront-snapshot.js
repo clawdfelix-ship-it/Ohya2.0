@@ -416,6 +416,22 @@ async function build(pool, outDir) {
     categoriesRaw = r.rows;
   } catch (_) { categoriesRaw = []; }
 
+  // Sitemap（Phase 2）：build 期用 lib/sitemap 同一條 SQL 抽產品 id 清單，
+  // 令 runtime /sitemap*.xml 完全零 DB。cap 已由 maxProductUrls() 套用。
+  let sitemapProducts = [];
+  try {
+    const sitemapLib = require('../lib/sitemap');
+    const r = await pool.query(sitemapLib.buildSitemapProductsSql(), [sitemapLib.maxProductUrls()]);
+    sitemapProducts = (r.rows || [])
+      .map((row) => ({
+        id: Number(row.id),
+        updated_at: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+      }))
+      .filter((x) => Number.isFinite(x.id));
+  } catch (e) {
+    console.warn('[snapshot] sitemap 產品抽取失敗（sitemapProducts 將為空）:', e && e.message ? e.message : e);
+  }
+
   // 聯絡我們頁嘅預設倉庫（/contact）。
   let contactWarehouse = null;
   try {
@@ -507,6 +523,8 @@ async function build(pool, outDir) {
     guides,
     guideBySlug,
     guideRelatedProduct,
+    // Sitemap（Phase 2）：build 期抽好，runtime 零 DB 出 /sitemap*.xml
+    sitemapProducts,
   };
 
   // 寫檔（先寫 temp 再 rename，避免 build 中途壞檔）
@@ -516,7 +534,7 @@ async function build(pool, outDir) {
     writeJsonAtomic(path.join(outDir, 'storefront-detail', `shard-${i}.json`), detail.shards[i] || {});
   }
 
-  return { products: products.length, categories: categories.allRows.length, detail: detail.count };
+  return { products: products.length, categories: categories.allRows.length, detail: detail.count, sitemap: sitemapProducts.length };
 }
 
 function normalizeJsonArray(value) {
@@ -844,7 +862,7 @@ function parseJsonObject(value, fallback) {
     const started = Date.now();
     const stats = await build(pool, args.outDir);
     console.log(`[snapshot] 完成：商品 ${stats.products} 件、分類 ${stats.categories} 個、詳情 ${stats.detail} 件，`
-      + `耗時 ${Date.now() - started}ms → ${args.outDir}`);
+      + `sitemap ${stats.sitemap} 條，耗時 ${Date.now() - started}ms → ${args.outDir}`);
     process.exit(0);
   } catch (err) {
     console.error('[snapshot] 產生失敗（保留既有快照，build 繼續）：', err && err.message ? err.message : err);
