@@ -85,12 +85,27 @@ const PRODUCT_CATALOG_SQL = `
          p.original_price AS original_price_raw,
          p.image_url,
          p.gallery_images,
+         p.brand_id,
+         b.name AS brand_name,
+         p.product_type,
+         COALESCE(p.is_digital, false) AS is_digital,
+         COALESCE(p.enable_reviews, true) AS enable_reviews,
+         p.status,
+         p.source,
+         p.short_description,
+         p.short_description_zh_hk,
+         p.video_url,
+         p.meta_title,
+         p.meta_description,
+         p.publish_at,
+         p.updated_at,
          COALESCE(s.total_stock, 0)::int AS stock,
          COALESCE(category_tags.storefront_categories, '[]'::json) AS storefront_categories,
          COALESCE(category_tags.storefront_category_ids, '[]'::json) AS storefront_category_ids
   FROM products p
   LEFT JOIN categories c ON p.category_id = c.id
   LEFT JOIN categories pc ON c.parent_id = pc.id
+  LEFT JOIN brands b ON b.id = p.brand_id
   LEFT JOIN (
     SELECT product_id, SUM(stock)::int AS total_stock
     FROM product_skus
@@ -200,6 +215,23 @@ async function build(pool, outDir) {
     price_raw: Number(row.price_raw || 0),
     original_price_raw: row.original_price_raw != null ? Number(row.original_price_raw) : null,
     image_url: row.image_url != null ? String(row.image_url) : null,
+    // 公開 API（/api/products）額外欄位：令快照模式可完全零 DB 服務公開商品 API。
+    // 注意：name_zh_hk / description_zh_hk 於公開 API 直接複用合併後嘅 name / description
+    //（快照為慳空間唔另存原文），語意上等於顯示用譯名，唔影響 storefront render。
+    brand_id: row.brand_id != null ? Number(row.brand_id) : null,
+    brand_name: row.brand_name != null ? String(row.brand_name) : null,
+    product_type: row.product_type != null ? String(row.product_type) : null,
+    is_digital: !!row.is_digital,
+    enable_reviews: row.enable_reviews === false ? false : true,
+    status: row.status != null ? String(row.status) : 'active',
+    source: row.source != null ? String(row.source) : null,
+    short_description: row.short_description != null ? String(row.short_description) : null,
+    short_description_zh_hk: row.short_description_zh_hk != null ? String(row.short_description_zh_hk) : null,
+    video_url: row.video_url != null ? String(row.video_url) : null,
+    meta_title: row.meta_title != null ? String(row.meta_title) : null,
+    meta_description: row.meta_description != null ? String(row.meta_description) : null,
+    publish_at: row.publish_at ? new Date(row.publish_at).toISOString() : null,
+    updated_at: row.updated_at ? new Date(row.updated_at).toISOString() : null,
     stock: Number(row.stock || 0),
     storefront_categories: normalizeJsonArray(row.storefront_categories),
     storefront_category_ids: normalizeJsonArray(row.storefront_category_ids),
@@ -293,17 +325,109 @@ async function build(pool, outDir) {
     LIMIT 6
   `));
 
-  let guidePosts = [];
+  // 選購指南（/guide 列表 + /guide/:slug 文章頁）：build 期抽 50 篇，連內文，
+  // 令呢兩條「完全冇 cache」嘅 SSR 頁都可零 DB render。
+  const guides = [];
+  const guideBySlug = {};
+  const guideRelatedProduct = {};
   try {
     const g = await pool.query(`
-      SELECT title, slug, excerpt, featured_image, publish_at
+      SELECT id, title, slug, content, excerpt, featured_image, publish_at,
+             meta_title, meta_description, updated_at
         FROM blog_posts
        WHERE status = 'published'
        ORDER BY publish_at DESC NULLS LAST, id DESC
-       LIMIT 3
+       LIMIT 50
     `);
-    guidePosts = g.rows;
-  } catch (_) { guidePosts = []; }
+    for (const row of g.rows) {
+      guides.push({
+        id: row.id,
+        title: row.title,
+        slug: row.slug,
+        excerpt: row.excerpt,
+        featured_image: row.featured_image,
+        publish_at: row.publish_at,
+      });
+      guideBySlug[String(row.slug)] = {
+        id: row.id,
+        title: row.title,
+        slug: row.slug,
+        content: row.content,
+        excerpt: row.excerpt,
+        featured_image: row.featured_image,
+        publish_at: row.publish_at,
+        meta_title: row.meta_title,
+        meta_description: row.meta_description,
+        updated_at: row.updated_at,
+      };
+    }
+    if (g.rows.length) {
+      const pr = await pool.query(`
+        SELECT ap.blog_post_id, p.id,
+               COALESCE(p.name_zh_hk, p.name) as name,
+               COALESCE(pc.name_zh_hk, pc.name, c.name_zh_hk, c.name) as category_name,
+               (p.price * 100)::int as price_cents,
+               CASE WHEN p.original_price IS NULL THEN NULL ELSE (p.original_price * 100)::int END as original_price_cents,
+               p.image_url
+          FROM article_products ap
+          JOIN products p ON p.id = ap.product_id
+          LEFT JOIN categories c ON p.category_id = c.id
+          LEFT JOIN categories pc ON c.parent_id = pc.id
+         WHERE ap.blog_post_id = ANY($1)
+         ORDER BY ap.blog_post_id, ap.written_at, ap.product_id
+      `, [g.rows.map((r) => r.id)]);
+      for (const row of pr.rows) {
+        const k = String(Number(row.blog_post_id));
+        if (guideRelatedProduct[k]) continue;
+        guideRelatedProduct[k] = {
+          id: row.id,
+          name: row.name,
+          category: row.category_name || '未分類',
+          price: Number(row.price_cents || 0),
+          originalPrice: row.original_price_cents != null ? Number(row.original_price_cents) : null,
+          image: row.image_url,
+        };
+      }
+    }
+  } catch (e) {
+    console.warn('[snapshot] guide 快照抽取失敗（guides/guideBySlug/guideRelatedProduct 將為空）:', e && e.message ? e.message : e);
+  }
+  // 首頁只顯示最新 3 篇（維持現有首頁版位數量）
+  const guidePosts = guides.slice(0, 3);
+
+  // 品牌（/api/brands）：細表，全量入快照。
+  let brands = [];
+  try {
+    const r = await pool.query(`SELECT * FROM brands WHERE is_active = true ORDER BY sort_order, name`);
+    brands = r.rows;
+  } catch (_) { brands = []; }
+
+  // 商品標籤（/api/product-tags）：細表，全量入快照。
+  let productTags = [];
+  try {
+    const r = await pool.query(`SELECT * FROM product_tags ORDER BY name`);
+    productTags = r.rows;
+  } catch (_) { productTags = []; }
+
+  // 完整分類原表（/api/categories/tree 用；唔用 storefront 投影，保持原 row 形狀）。
+  let categoriesRaw = [];
+  try {
+    const r = await pool.query(`SELECT * FROM categories WHERE status = 'active' ORDER BY parent_id, sort_order`);
+    categoriesRaw = r.rows;
+  } catch (_) { categoriesRaw = []; }
+
+  // 聯絡我們頁嘅預設倉庫（/contact）。
+  let contactWarehouse = null;
+  try {
+    const r = await pool.query(`
+      SELECT name, address, contact_name, contact_phone
+        FROM inventory_warehouses
+       WHERE is_active = true
+       ORDER BY is_default DESC, id ASC
+       LIMIT 1
+    `);
+    contactWarehouse = r.rows[0] || null;
+  } catch (_) { contactWarehouse = null; }
 
   // 排行（新到專區排序 + 分類推薦排序用）
   const newArrivalRank = {};
@@ -375,6 +499,14 @@ async function build(pool, outDir) {
     rankByCategoryId,
     products,
     googleReviews,
+    // 公開 API／零 DB 頁面所需（Phase 1）
+    brands,
+    productTags,
+    categoriesRaw,
+    contactWarehouse,
+    guides,
+    guideBySlug,
+    guideRelatedProduct,
   };
 
   // 寫檔（先寫 temp 再 rename，避免 build 中途壞檔）
@@ -608,6 +740,65 @@ async function buildDetailShards(pool, products, galleryById) {
     }
   } catch (_) {}
 
+  // SKU（公開欄位白名單；快照只服務匿名／爬蟲請求。B2B／員工要求批發價時
+  // routes 會回落即時 DB，所以成本／批發欄位唔會入快照，避免敏感資料入 bundle）。
+  const skusById = new Map();
+  try {
+    const r = await pool.query(`
+      SELECT id, product_id, sku, barcode, attributes, price, original_price,
+             stock, weight, weight_unit, is_active, created_at, updated_at
+        FROM product_skus
+       WHERE is_active = true
+       ORDER BY product_id, id
+    `);
+    for (const row of r.rows) {
+      const k = Number(row.product_id);
+      if (!skusById.has(k)) skusById.set(k, []);
+      skusById.get(k).push({
+        id: row.id,
+        product_id: row.product_id,
+        sku: row.sku,
+        barcode: row.barcode,
+        attributes: row.attributes,
+        price: row.price,
+        original_price: row.original_price,
+        stock: row.stock,
+        weight: row.weight,
+        weight_unit: row.weight_unit,
+        is_active: row.is_active,
+        created_at: row.created_at ? new Date(row.created_at).toISOString() : null,
+        updated_at: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+      });
+    }
+  } catch (_) {}
+
+  // 相關商品（/api/products/:slug 嘅 related_products，逐件最多 10 個）
+  const relatedById = new Map();
+  try {
+    const r = await pool.query(`
+      SELECT rp.product_id, p.id, p.name, p.slug, p.price, p.image_url, p.average_rating
+        FROM related_products rp
+        JOIN products p ON p.id = rp.related_product_id
+       WHERE p.status = 'active'
+       ORDER BY rp.product_id, rp.sort_order
+    `);
+    for (const row of r.rows) {
+      const k = Number(row.product_id);
+      if (!relatedById.has(k)) relatedById.set(k, []);
+      const arr = relatedById.get(k);
+      if (arr.length < 10) {
+        arr.push({
+          id: row.id,
+          name: row.name,
+          slug: row.slug,
+          price: row.price,
+          image_url: row.image_url,
+          average_rating: row.average_rating,
+        });
+      }
+    }
+  } catch (_) {}
+
   for (const p of products) {
     const shardIdx = Math.abs(p.id) % SHARD_COUNT;
     shards[shardIdx][String(p.id)] = {
@@ -616,6 +807,8 @@ async function buildDetailShards(pool, products, galleryById) {
       janCodes: janById.get(p.id) || [],
       relatedGuides: guidesById.get(p.id) || [],
       reviews: reviewsById.get(p.id) || [],
+      skus: skusById.get(p.id) || [],
+      relatedProducts: relatedById.get(p.id) || [],
     };
     count += 1;
   }

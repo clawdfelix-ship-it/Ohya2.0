@@ -9,6 +9,8 @@ module.exports = function(app, pool) {
   const { computeNewStock } = require('../lib/inventory');
   // 公開 endpoint 用欄位白名單，避免 `p.*` 將成本／上游 payload 洩露（P0 2026-11-16）
   const { PUBLIC_PRODUCT_SELECT } = require('../utils/publicProductColumns');
+  // 路線1 Phase 1：公開唯讀 API 有 build 快照就零 DB 服務（爬蟲可達路徑）。
+  const storefrontSnapshot = require('../utils/storefrontSnapshot');
 
   async function assertLeafSubcategory(db, categoryId) {
     const categoryIdNum = Number(categoryId);
@@ -32,6 +34,8 @@ module.exports = function(app, pool) {
   // Get all brands
   app.get('/api/brands', async (req, res) => {
     try {
+      // 注意：呢條 route 實際由 routes/brands.js（更早 mount）處理，見 app.js。
+      // 快照分支已放喺 routes/brands.js，呢度只保留原 DB 版以免重複。
       const result = await pool.query(`
         SELECT * FROM brands WHERE is_active = true ORDER BY sort_order, name
       `);
@@ -113,6 +117,11 @@ module.exports = function(app, pool) {
 
   app.get('/api/product-tags', async (req, res) => {
     try {
+      // 路線1 Phase 1：快照模式 → 零 DB（原本冇 cache）。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=86400');
+        return res.json({ tags: storefrontSnapshot.getProductTags() });
+      }
       const result = await pool.query('SELECT * FROM product_tags ORDER BY name');
       res.json({ tags: result.rows });
     } catch (err) {
@@ -128,6 +137,8 @@ module.exports = function(app, pool) {
   // Get product list (public)
   app.get('/api/products', async (req, res) => {
     try {
+      // 注意：呢條 route 實際由 routes/products.js（更早 mount）處理，見 app.js。
+      // 快照分支已放喺 routes/products.js，呢度只保留原 DB 版以免重複。
       const page = parseInt(req.query.page) || 1;
       const pageSize = parseInt(req.query.page_size) || 24;
       const offset = (page - 1) * pageSize;
@@ -227,6 +238,12 @@ module.exports = function(app, pool) {
   // Get featured products
   app.get('/api/products/featured', async (req, res) => {
     try {
+      // 路線1 Phase 1：快照模式 → 零 DB。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        const limit = parseInt(req.query.limit) || 8;
+        res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=86400');
+        return res.json({ products: storefrontSnapshot.featuredApiProducts(limit) });
+      }
       const limit = parseInt(req.query.limit) || 8;
       const result = await pool.query(`
         SELECT ${PUBLIC_PRODUCT_SELECT}, b.name as brand_name, c.name as category_name
@@ -252,6 +269,25 @@ module.exports = function(app, pool) {
   app.get('/api/products/:slug', async (req, res) => {
     try {
       const { slug } = req.params;
+
+      // Wholesale visibility is driven by the real session (set at login from
+      // users.is_b2b / users.is_admin), not by an assumed role field — users has
+      // no role column.
+      //   staff   = session.isAdmin
+      //   b2b     = session.isB2b
+      // Cost (HKD) stays staff-only and is never exposed here, even to B2B.
+      const _isStaff = !!(req.session && req.session.isAdmin);
+      const _isB2B = !!(req.session && req.session.isB2b);
+      const _canSeeWholesale = _isStaff || _isB2B;
+
+      // 路線1 Phase 1：匿名／爬蟲（唔需要批發價）→ 由 bundled 快照砌，零 DB。
+      // 需要批發價（員工／B2B）先回落即時 DB（快照唔存成本／批發欄位）。
+      if (!_canSeeWholesale && storefrontSnapshot.isSnapshotMode()) {
+        const snap = storefrontSnapshot.getApiProductBySlug(slug);
+        if (!snap) return res.status(404).json({ error: '產品不存在' });
+        return res.json(snap);
+      }
+
       const productResult = await pool.query(`
         SELECT ${PUBLIC_PRODUCT_SELECT}, b.name as brand_name, c.name as category_name
         FROM products p
@@ -265,16 +301,6 @@ module.exports = function(app, pool) {
       }
 
       const product = productResult.rows[0];
-
-      // Get SKUs. Wholesale visibility is driven by the real session
-      // (set at login from users.is_b2b / users.is_admin), not by an
-      // assumed role field — users has no role column.
-      //   staff   = session.isAdmin
-      //   b2b     = session.isB2b
-      // Cost (HKD) stays staff-only and is never exposed here, even to B2B.
-      const _isStaff = !!(req.session && req.session.isAdmin);
-      const _isB2B = !!(req.session && req.session.isB2b);
-      const _canSeeWholesale = _isStaff || _isB2B;
 
       // Public: retail price + stock + barcode (so customers can scan for their own purchase).
       // NO cost, NO wholesale price — both are B2B/internal sensitive.
@@ -1432,6 +1458,11 @@ module.exports = function(app, pool) {
   // Get category tree (public)
   app.get('/api/categories/tree', async (req, res) => {
     try {
+      // 路線1 Phase 1：快照模式 → 用 build 期備好嘅完整分類原表砌樹，零 DB。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=86400');
+        return res.json(storefrontSnapshot.getCategoriesTree());
+      }
       const result = await pool.query(`
         SELECT * FROM categories WHERE status = 'active' ORDER BY parent_id, sort_order
       `);

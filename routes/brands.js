@@ -4,10 +4,18 @@
 // ===========================================
 
 module.exports = function(app, pool, requireAdmin) {
+  // 路線1 Phase 1：公開唯讀 API 有 build 快照就零 DB 服務。
+  // 注意：呢個檔案早於 routes/products-full.js mount，/api/brands 實際由呢度處理。
+  const storefrontSnapshot = require('../utils/storefrontSnapshot');
 
   // Public: Get all active brands
   app.get('/api/brands', async (req, res) => {
     try {
+      if (storefrontSnapshot.isSnapshotMode()) {
+        // 快照模式 → 零 DB（原本冇 cache，爬蟲每打一次就查一次 DB）。
+        res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=86400');
+        return res.json({ brands: storefrontSnapshot.getBrands() });
+      }
       const result = await pool.query(`
         SELECT id, name, slug, description, image_url, website
         FROM brands WHERE is_active = true ORDER BY sort_order, name

@@ -1871,6 +1871,20 @@ app.use(async (req, res, next) => {
   app.get('/api/search-suggestions', async (req, res) => {
     try {
       const term = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      // 路線1 Phase 1：快照模式 → 由快照記憶體搜尋，零 DB（呢條原本完全冇 cache）。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        if (term.length < 1 || term.length > 64) return res.json({ products: [], categories: [] });
+        const s = storefrontSnapshot.searchSuggestions(term);
+        return res.json({
+          products: s.products.map((p) => ({
+            id: p.id,
+            name: p.name,
+            priceCents: p.priceCents,
+            image: app.locals.toProxyUrl ? app.locals.toProxyUrl(p.image) : p.image,
+          })),
+          categories: s.categories,
+        });
+      }
       if (!connectionString || term.length < 1 || term.length > 64) {
         return res.json({ products: [], categories: [] });
       }
@@ -2271,6 +2285,19 @@ app.use(async (req, res, next) => {
   // 聯絡我們：專屬路由，額外帶預設倉庫地址（通用 infoPages render 帶唔到）
   app.get('/contact', async (req, res, next) => {
     try {
+      // 路線1 Phase 1：快照模式 → 由快照攞預設倉庫，零 DB（原本完全冇 cache）。
+      if (storefrontSnapshot.isSnapshotMode()) {
+        return res.render('info/contact', {
+          title: '聯絡我們',
+          activeInfoKey: 'contact',
+          warehouse: storefrontSnapshot.getContactWarehouse(),
+          seo: {
+            description: '聯絡 OHYA2.0：WhatsApp +852 9551 4133 或電郵 f.chan@hy-toy.com。香港倉庫 + 東京池袋實店。',
+            canonical: '/contact',
+            jsonLd: contactSchema,
+          },
+        });
+      }
       let warehouse = null;
       try {
         const wr = await pool.query(
@@ -2409,6 +2436,14 @@ app.use(async (req, res, next) => {
       description: '日本成人用品選購指南：飛機杯點揀、潤滑液比較、震動棒推薦、安全套尺碼、SM 入門。14 年日本入口經驗分享。',
       canonical: '/guide',
     };
+    // 快照模式：零 DB render（guides 由 build 期抽出）
+    if (storefrontSnapshot.isSnapshotMode()) {
+      return res.render('guide', {
+        title: '選購指南',
+        posts: storefrontSnapshot.getGuides(),
+        seo: guideSeo,
+      });
+    }
     if (!connectionString) {
       return res.render('guide', {
         title: '選購指南',
@@ -2436,18 +2471,59 @@ app.use(async (req, res, next) => {
   });
 
   app.get('/guide/:slug', async (req, res) => {
-    if (!connectionString) return res.redirect('/guide');
+    const slug = String(req.params.slug || '').slice(0, 200);
+    let post = null;
+    let relatedProduct = null;
     try {
-      const slug = String(req.params.slug || '').slice(0, 200);
-      const r = await pool.query(
-        `SELECT id, title, slug, content, excerpt, featured_image, publish_at, meta_title, meta_description, updated_at
-           FROM blog_posts
-          WHERE slug = $1 AND status = 'published'
-          LIMIT 1`,
-        [slug]
-      );
-      if (!r.rows[0]) return res.redirect('/guide');
-      const post = r.rows[0];
+      if (storefrontSnapshot.isSnapshotMode()) {
+        // 快照模式：零 DB render（post + relatedProduct 由 build 期抽出）
+        post = storefrontSnapshot.getGuideBySlug(slug);
+        if (!post) return res.redirect('/guide');
+        relatedProduct = storefrontSnapshot.getGuideRelatedProduct(post.id);
+      } else {
+        if (!connectionString) return res.redirect('/guide');
+        const r = await pool.query(
+          `SELECT id, title, slug, content, excerpt, featured_image, publish_at, meta_title, meta_description, updated_at
+             FROM blog_posts
+            WHERE slug = $1 AND status = 'published'
+            LIMIT 1`,
+          [slug]
+        );
+        if (!r.rows[0]) return res.redirect('/guide');
+        post = r.rows[0];
+        // 文章頁：搵返對應產品（article_products 表）
+        try {
+          const pr = await pool.query(
+            `SELECT p.id,
+                    COALESCE(p.name_zh_hk, p.name) as name,
+                    COALESCE(pc.name_zh_hk, pc.name, c.name_zh_hk, c.name) as category_name,
+                    (p.price * 100)::int as price_cents,
+                    CASE WHEN p.original_price IS NULL THEN NULL ELSE (p.original_price * 100)::int END as original_price_cents,
+                    p.image_url
+               FROM article_products ap
+               JOIN products p ON p.id = ap.product_id
+               LEFT JOIN categories c ON p.category_id = c.id
+               LEFT JOIN categories pc ON c.parent_id = pc.id
+              WHERE ap.blog_post_id = $1
+              LIMIT 1`,
+            [post.id]
+          );
+          if (pr.rows[0]) {
+            relatedProduct = {
+              id: pr.rows[0].id,
+              name: pr.rows[0].name,
+              category: pr.rows[0].category_name || '未分類',
+              price: pr.rows[0].price_cents,
+              originalPrice: pr.rows[0].original_price_cents,
+              image: pr.rows[0].image_url,
+            };
+          }
+        } catch (e) {
+          console.warn('guide-post relatedProduct query failed:', e.message);
+          relatedProduct = null;
+        }
+      }
+
       const base = process.env.SEO_CANONICAL_BASE || 'https://www.ohyagroups.com';
       const postUrl = base + '/guide/' + post.slug;
       const desc = post.meta_description || post.excerpt || String(post.content || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 155);
@@ -2477,38 +2553,6 @@ app.use(async (req, res, next) => {
           { '@type': 'ListItem', position: 3, name: post.title, item: postUrl },
         ],
       };
-      // 文章頁：搵返對應產品（article_products 表）
-      let relatedProduct = null;
-      try {
-        const pr = await pool.query(
-          `SELECT p.id,
-                  COALESCE(p.name_zh_hk, p.name) as name,
-                  COALESCE(pc.name_zh_hk, pc.name, c.name_zh_hk, c.name) as category_name,
-                  (p.price * 100)::int as price_cents,
-                  CASE WHEN p.original_price IS NULL THEN NULL ELSE (p.original_price * 100)::int END as original_price_cents,
-                  p.image_url
-             FROM article_products ap
-             JOIN products p ON p.id = ap.product_id
-             LEFT JOIN categories c ON p.category_id = c.id
-             LEFT JOIN categories pc ON c.parent_id = pc.id
-            WHERE ap.blog_post_id = $1
-            LIMIT 1`,
-          [post.id]
-        );
-        if (pr.rows[0]) {
-          relatedProduct = {
-            id: pr.rows[0].id,
-            name: pr.rows[0].name,
-            category: pr.rows[0].category_name || '未分類',
-            price: pr.rows[0].price_cents,
-            originalPrice: pr.rows[0].original_price_cents,
-            image: pr.rows[0].image_url,
-          };
-        }
-      } catch (e) {
-        console.warn('guide-post relatedProduct query failed:', e.message);
-        relatedProduct = null;
-      }
 
       res.render('guide-post', {
         title: post.meta_title || post.title,

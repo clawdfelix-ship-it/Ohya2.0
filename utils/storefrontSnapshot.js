@@ -263,10 +263,223 @@ function getProductDetail(id) {
   return { row, shard, relatedRows };
 }
 
+// ---- 公開 API／頁面（Phase 1：爬蟲可達路徑，零 DB）-----------------------------
+
+function getBrands() {
+  const light = loadLight();
+  return (light && light.brands) || [];
+}
+
+function getProductTags() {
+  const light = loadLight();
+  return (light && light.productTags) || [];
+}
+
+// 鏡像 routes/products-full.js GET /api/categories/tree：原 row + children 樹。
+function getCategoriesTree() {
+  const light = loadLight();
+  const categories = (light && light.categoriesRaw) || [];
+  const map = {};
+  const roots = [];
+  for (const cat of categories) map[cat.id] = { ...cat, children: [] };
+  for (const cat of categories) {
+    if (cat.parent_id && map[cat.parent_id]) map[cat.parent_id].children.push(map[cat.id]);
+    else if (!cat.parent_id) roots.push(map[cat.id]);
+  }
+  return { tree: roots, all: categories };
+}
+
+function getContactWarehouse() {
+  const light = loadLight();
+  return (light && light.contactWarehouse) || null;
+}
+
+function getGuides() {
+  const light = loadLight();
+  return (light && light.guides) || [];
+}
+
+function getGuideBySlug(slug) {
+  const light = loadLight();
+  if (!light || !light.guideBySlug) return null;
+  return light.guideBySlug[String(slug)] || null;
+}
+
+function getGuideRelatedProduct(postId) {
+  const light = loadLight();
+  if (!light || !light.guideRelatedProduct) return null;
+  return light.guideRelatedProduct[String(postId)] || null;
+}
+
+// 公開商品投影：鏡像 utils/publicProductColumns.js 白名單 + brand_name/category_name/total_stock。
+// name_zh_hk / description_zh_hk 複用合併後嘅 name / description（見 builder 註解）。
+function publicProductFromRow(row, shard) {
+  return {
+    id: row.id,
+    name: row.name,
+    name_zh_hk: row.name,
+    slug: row.slug,
+    description: row.description,
+    description_zh_hk: row.description,
+    short_description: row.short_description != null ? row.short_description : null,
+    short_description_zh_hk: row.short_description_zh_hk != null ? row.short_description_zh_hk : null,
+    price: row.price_raw,
+    original_price: row.original_price_raw,
+    image_url: row.image_url,
+    gallery_images: shard ? (shard.gallery_images || null) : null,
+    video_url: row.video_url != null ? row.video_url : null,
+    category_id: row.category_id,
+    brand_id: row.brand_id != null ? row.brand_id : null,
+    product_type: row.product_type != null ? row.product_type : null,
+    is_featured: !!row.is_featured,
+    is_digital: !!row.is_digital,
+    enable_reviews: row.enable_reviews !== false,
+    average_rating: row.average_rating,
+    review_count: row.review_count,
+    status: row.status || 'active',
+    source: row.source != null ? row.source : null,
+    meta_title: row.meta_title != null ? row.meta_title : null,
+    meta_description: row.meta_description != null ? row.meta_description : null,
+    publish_at: row.publish_at != null ? row.publish_at : null,
+    created_at: row.created_at,
+    updated_at: row.updated_at != null ? row.updated_at : null,
+    brand_name: row.brand_name != null ? row.brand_name : null,
+    category_name: row.category_name != null ? row.category_name : null,
+    total_stock: Number(row.stock || 0),
+  };
+}
+
+// 鏡像 routes/products-full.js GET /api/products（分頁／排序全喺記憶體做，零 DB）。
+function listApiProducts({ page = 1, pageSize = 24, categoryId, brandId, search, sort = 'created_at', order = 'desc' }) {
+  const light = loadLight();
+  const all = (light && light.products) || [];
+  const cid = categoryId != null && categoryId !== '' ? String(categoryId) : null;
+  const bid = brandId != null && brandId !== '' ? String(brandId) : null;
+  const term = search ? String(search).toLowerCase() : '';
+
+  const rows = all.filter((p) => {
+    if (cid != null && String(p.category_id) !== cid) return false;
+    if (bid != null && String(p.brand_id) !== bid) return false;
+    if (term) {
+      const name = String(p.name || '').toLowerCase();
+      const desc = String(p.description || '').toLowerCase();
+      if (!name.includes(term) && !desc.includes(term)) return false;
+    }
+    return true;
+  });
+
+  let sorted;
+  if (sort === 'popular') {
+    sorted = rows.slice().sort((a, b) => (Number(b.is_featured) - Number(a.is_featured))
+      || String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  } else {
+    const getters = {
+      updated_at: (p) => String(p.updated_at || ''),
+      price: (p) => Number(p.price_raw || 0),
+      name: (p) => String(p.name || ''),
+      average_rating: (p) => Number(p.average_rating || 0),
+      review_count: (p) => Number(p.review_count || 0),
+      created_at: (p) => String(p.created_at || ''),
+    };
+    const getter = getters[sort] || getters.created_at;
+    const dir = String(order).toLowerCase() === 'asc' ? 1 : -1;
+    sorted = rows.slice().sort((a, b) => {
+      const va = getter(a);
+      const vb = getter(b);
+      const c = typeof va === 'string' ? va.localeCompare(vb) : va - vb;
+      return c * dir;
+    });
+  }
+
+  const total = sorted.length;
+  const totalPages = Math.ceil(total / pageSize);
+  const offset = (Math.max(1, page) - 1) * pageSize;
+  const pageRows = sorted.slice(offset, offset + pageSize);
+  return { products: pageRows.map((r) => publicProductFromRow(r, null)), total, totalPages };
+}
+
+// 鏡像 GET /api/products/featured。
+function featuredApiProducts(limit = 8) {
+  const light = loadLight();
+  const rows = ((light && light.products) || [])
+    .filter((p) => p.is_featured && (p.status || 'active') === 'active')
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    .slice(0, limit);
+  return rows.map((r) => publicProductFromRow(r, null));
+}
+
+// 鏡像 GET /api/products/:slug（product + skus + related_products + reviews，全部由快照砌）。
+function getApiProductBySlug(slug) {
+  const light = loadLight();
+  if (!light) return null;
+  const row = (light.products || []).find((p) => String(p.slug) === String(slug) && (p.status || 'active') === 'active');
+  if (!row) return null;
+  const shard = loadShard(row.id)[String(row.id)] || {};
+  const product = publicProductFromRow(row, shard);
+  const skus = (shard.skus || []).map((s) => ({
+    id: s.id, product_id: s.product_id, sku: s.sku, barcode: s.barcode,
+    attributes: s.attributes, price: s.price, original_price: s.original_price,
+    stock: s.stock, weight: s.weight, weight_unit: s.weight_unit,
+    is_active: s.is_active, created_at: s.created_at, updated_at: s.updated_at,
+  }));
+  const related_products = (shard.relatedProducts || []).map((r) => ({
+    id: r.id, name: r.name, slug: r.slug, price: r.price,
+    image_url: r.image_url, average_rating: r.average_rating,
+  }));
+  const reviews = (shard.reviews || []).map((r) => ({
+    id: r.id, product_id: row.id, rating: r.rating, title: r.title,
+    content: r.content, is_verified: r.is_verified, created_at: r.created_at,
+    username: null, first_name: r.author != null ? r.author : null, last_name: null,
+  }));
+  return { product, skus, related_products, reviews };
+}
+
+// 鏡像 GET /api/products/:id（numeric；實際由 routes/products.js 處理）。
+// 只回單件公開投影（DB 版 response 為 { product }）。
+function getApiProductById(id) {
+  const light = loadLight();
+  if (!light) return null;
+  const row = (light.products || []).find((p) => String(p.id) === String(id) && (p.status || 'active') === 'active');
+  if (!row) return null;
+  return publicProductFromRow(row, null);
+}
+
+// 鏡像 GET /api/search-suggestions（header autocomplete）。
+function searchSuggestions(term) {
+  const light = loadLight();
+  const t = String(term || '').toLowerCase();
+  if (!light || !t) return { products: [], categories: [] };
+  const products = (light.products || []).filter((p) => {
+    const name = String(p.name || '').toLowerCase();
+    const desc = String(p.description || '').toLowerCase();
+    const blob = String(p.search_blob || '');
+    return name.includes(t) || desc.includes(t) || blob.includes(t);
+  }).sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 8)
+    .map((p) => ({ id: Number(p.id), name: String(p.name), priceCents: Number(p.price_cents), image: p.image_url }));
+  const categories = ((light.categories && light.categories.flat) || [])
+    .filter((c) => String(c.name || '').toLowerCase().includes(t))
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+    .slice(0, 4)
+    .map((c) => ({ slug: c.slug, name: String(c.name) }));
+  return { products, categories };
+}
+
 module.exports = {
   isSnapshotMode,
   getLight,
   listProducts,
   getProductDetail,
+  getBrands,
+  getProductTags,
+  getCategoriesTree,
+  getContactWarehouse,
+  getGuides,
+  getGuideBySlug,
+  getGuideRelatedProduct,
+  listApiProducts,
+  featuredApiProducts,
+  getApiProductBySlug,
+  getApiProductById,
+  searchSuggestions,
   SHARD_COUNT,
 };
