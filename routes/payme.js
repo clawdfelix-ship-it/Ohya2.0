@@ -27,12 +27,14 @@ module.exports = function (app, pool) {
     return candidates.some((v) => /success|paid|completed/i.test(String(v || '')));
   }
 
-  // 主動向 PayMe 查付款請求狀態對賬：PR005 就標記已付款。回傳 { applied, remote }。
+  // 主動向 PayMe 查付款請求狀態對賬：PR005 就標記已付款。
+  // 回傳 { applied, remote, failed }：failed=查詢本身出錯（例如沙盒 45 情境 GET 回 500），
+  // 前端要藉此顯示「未能確認付款狀態，請聯絡商店」，唔可以當做「未付款」。
   // 用於 (1) GET 輪詢；(2) webhook 冇簽名時唔信 body、改為對賬。
   async function reconcilePaymentRequest(order) {
     const prId = order.payme_payment_request_id;
     if (!paymeClient.isConfigured() || !prId || order.payment_status === 'paid') {
-      return { applied: false, remote: null };
+      return { applied: false, remote: null, failed: false };
     }
     try {
       const remote = await paymeClient.getPaymentRequestStatus(prId);
@@ -44,12 +46,12 @@ module.exports = function (app, pool) {
           note: 'PayMe 對賬確認付款',
         });
         if (applied.applied) await recordPaidAnalytics(order.id);
-        return { applied: applied.applied, remote };
+        return { applied: applied.applied, remote, failed: false };
       }
-      return { applied: false, remote };
+      return { applied: false, remote, failed: false };
     } catch (e) {
       console.error('[payme] reconcile failed:', e.message);
-      return { applied: false, remote: null };
+      return { applied: false, remote: null, failed: true };
     }
   }
 
@@ -115,15 +117,18 @@ module.exports = function (app, pool) {
 
       const prId = order.payme_payment_request_id;
       let remote = null;
+      let remoteQueryFailed = false;
       if (paymeClient.isConfigured() && prId && order.payment_status !== 'paid') {
         const r = await reconcilePaymentRequest(order);
         remote = r.remote;
+        remoteQueryFailed = r.failed;
         if (r.applied) order = await loadOwnedOrder(req.session.userId, id);
       }
 
       res.json({
         configured: paymeClient.isConfigured(),
         payment_status: order.payment_status,
+        remoteQueryFailed,
         payme: {
           paymentRequestId: prId || null,
           webLink: order.payme_web_link || null,

@@ -66,20 +66,28 @@
         <h2 class="text-lg font-black text-white mb-4 jpn-bracket inline-block">付款方法：<%= payLabel %></h2>
 
         <% if (order.payment_method_code === 'payme') { %>
-          <div id="payme-panel" class="space-y-3" data-order-id="<%= order.id %>">
+          <div id="payme-panel" class="space-y-3" data-order-id="<%= order.id %>"
+               data-paid="<%= order.payment_status === 'paid' ? '1' : '0' %>"
+               data-web-link="<%= order.payme_web_link || '' %>"
+               data-app-link="<%= order.payme_app_link || '' %>"
+               data-expires-at="<%= order.payme_request_expires_at ? new Date(order.payme_request_expires_at).toISOString() : '' %>">
+            <h3 class="text-sm font-black text-white">PayMe 付款</h3>
             <div id="payme-loading" class="text-sm text-gray-400">載入緊 PayMe 付款資料…</div>
             <div id="payme-body" class="hidden space-y-3">
-              <div class="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
-                <img id="payme-qr" alt="PayMe 付款 QR Code" class="h-48 w-48 rounded-xl bg-white p-2" />
-                <div class="flex-1 space-y-3 text-sm text-gray-300">
-                  <p>用手機 <strong class="text-white">PayMe app</strong> 掃描左邊 QR Code，或撳下面按鈕直接開啟 PayMe 付款。</p>
-                  <a id="payme-app-link" href="#" class="inline-block rounded-full bg-wine px-5 py-2.5 text-sm font-bold text-white hover:bg-wine-light">用手機 PayMe 開啟</a>
-                  <p id="payme-expiry" class="text-xs text-gray-500"></p>
+              <div id="payme-paycode" class="space-y-3">
+                <div class="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+                  <img id="payme-qr" alt="PayMe 付款 PayCode" class="h-48 w-48 rounded-xl bg-white p-2" />
+                  <div class="flex-1 space-y-3 text-sm text-gray-300">
+                    <p>用手機 <strong class="text-white">PayMe</strong> app 掃描左邊 PayCode，或撳下面按鈕直接開啟 PayMe 付款。</p>
+                    <a id="payme-app-link" href="#" class="inline-block rounded-full bg-wine px-5 py-2.5 text-sm font-bold text-white hover:bg-wine-light">用手機 PayMe 開啟</a>
+                    <p id="payme-expiry" class="text-xs text-gray-500"></p>
+                  </div>
                 </div>
               </div>
               <div id="payme-status" class="rounded-xl border border-gold/40 bg-wine/15 px-4 py-3 text-sm font-semibold text-gold-light">等待付款…</div>
               <div>
                 <button type="button" id="payme-regenerate" class="rounded-full border border-gold/40 px-4 py-2 text-sm font-bold text-gold-light hover:bg-wine/20">重新產生 QR</button>
+                <a href="/products" class="ml-2 inline-block rounded-full border border-ink-600 px-4 py-2 text-sm font-bold text-gray-300 hover:bg-ink-700">改用其他付款方式</a>
               </div>
             </div>
           </div>
@@ -318,20 +326,38 @@
   </script>
 
   <script>
-    // PayMe 付款面板：載入 QR / deep link、輪詢付款狀態、重新產生 QR
+    // PayMe 付款面板 —— 對齊 HSBC PayMe for Business Test Pack 要求：
+    //   • 收到 create 回應後 60 秒才首次輪詢，之後每 ≥10 秒一次（SandboxTC_1009 / LiveTC_1012）
+    //   • PayCode / Payment Initiation / Payment Success / Payment Failure 各狀態文案
+    //   • PayCode 過期後唔可再掃，提供重新產生或改用其他付款方式
+    //   • 44（create 失敗）／45（查狀態失敗）錯誤處理
     (function(){
       const panel = document.getElementById('payme-panel');
       if (!panel) return;
       const orderId = panel.dataset.orderId;
       const loading = document.getElementById('payme-loading');
       const body = document.getElementById('payme-body');
+      const paycode = document.getElementById('payme-paycode');
       const qr = document.getElementById('payme-qr');
       const appLink = document.getElementById('payme-app-link');
       const expiry = document.getElementById('payme-expiry');
       const status = document.getElementById('payme-status');
       const regen = document.getElementById('payme-regenerate');
-      let paid = false;
-      let timer = null;
+
+      const POLL_START_DELAY_MS = 60000; // 官方要求：create 回應後 60 秒才開始輪詢
+      const POLL_INTERVAL_MS = 10000;    // 官方建議：唔密過每 10 秒一次
+
+      // 初始狀態由伺服器端 render 帶落嚟，唔使即刻查（避免違反 60 秒規則）
+      const state = {
+        webLink: panel.dataset.webLink || '',
+        appLink: panel.dataset.appLink || '',
+        expiresAt: panel.dataset.expiresAt || '',
+      };
+      let paid = panel.dataset.paid === '1';
+      let startTimer = null;
+      let pollTimer = null;
+      let lastQrLink = null;
+      let stopped = false;
 
       function csrfHeaders(){
         const h = {};
@@ -340,56 +366,140 @@
         return h;
       }
 
-      function showPaid(){
-        paid = true;
-        if (timer) { clearInterval(timer); timer = null; }
+      function setStatus(kind, text){
+        const styles = {
+          wait: 'rounded-xl border border-gold/40 bg-wine/15 px-4 py-3 text-sm font-semibold text-gold-light',
+          ok: 'rounded-xl border border-green-500/40 bg-green-500/10 px-4 py-3 text-sm font-semibold text-green-300',
+          warn: 'rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-300',
+          err: 'rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-300',
+        };
+        status.className = styles[kind] || styles.wait;
+        status.textContent = text;
+      }
+
+      function showBody(){
         loading.classList.add('hidden');
         body.classList.remove('hidden');
-        qr.classList.add('hidden');
-        appLink.classList.add('hidden');
-        expiry.textContent = '';
+      }
+
+      function stopTimers(){
+        stopped = true;
+        if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      }
+
+      // 顯示 PayCode（未到最終狀態）
+      function showPayCode(){
+        showBody();
+        paycode.classList.remove('hidden');
+        if (state.webLink && state.webLink !== lastQrLink) {
+          lastQrLink = state.webLink;
+          qr.src = '/api/orders/' + orderId + '/payme/qr.png?v=' + Date.now();
+        }
+        if (state.appLink) { appLink.classList.remove('hidden'); appLink.href = state.appLink; }
+        else appLink.classList.add('hidden');
+        if (state.expiresAt && !isNaN(new Date(state.expiresAt).getTime())) {
+          expiry.textContent = '有效至 ' + new Date(state.expiresAt).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' });
+        } else expiry.textContent = '';
         if (regen) regen.classList.add('hidden');
-        status.className = 'rounded-xl border border-green-500/40 bg-green-500/10 px-4 py-3 text-sm font-semibold text-green-300';
-        status.textContent = '✓ 已收到 PayMe 付款，多謝！訂單將安排出貨。';
+        setStatus('wait', '請用手機 PayMe app 掃描 PayCode 完成付款。');
+      }
+
+      // 終態：PayCode 唔再可掃／唔可撳，只留訊息同重試選項
+      function showTerminal(kind, text){
+        showBody();
+        stopTimers();
+        paycode.classList.add('hidden');
+        if (regen) regen.classList.remove('hidden');
+        setStatus(kind, text);
+      }
+
+      function showInitiated(){
+        showBody();
+        paycode.classList.add('hidden');
+        setStatus('wait', '顧客已發起付款… Customer has initiated a payment…');
+      }
+
+      function showSuccess(){
+        paid = true;
+        showBody();
+        stopTimers();
+        paycode.classList.add('hidden');
+        if (regen) regen.classList.add('hidden');
+        setStatus('ok', '✓ 付款成功！Congratulations! The payment is successful…');
+      }
+
+      function showFailure(){
+        showTerminal('err', '付款失敗。Oops! Something went wrong. Payment is unsuccessful! 請重新產生 QR 再試。');
+      }
+
+      function showExpired(){
+        showTerminal('warn', 'PayCode 已過期，唔再可以掃描。請撳「重新產生 QR」重新開始付款。');
+      }
+
+      function showUnconfirmed(){
+        showTerminal('err', '未能確認付款狀態，請聯絡商店。');
+      }
+
+      function showNotCreated(){
+        showTerminal('warn', '未能夠建立 PayMe 付款 PayCode，請撳「重新產生 QR」再試，或改用其他付款方式。');
+      }
+
+      function expiredByTime(){
+        if (!state.expiresAt) return false;
+        const t = new Date(state.expiresAt).getTime();
+        return Number.isFinite(t) && Date.now() >= t;
       }
 
       function render(data){
-        loading.classList.add('hidden');
-        body.classList.remove('hidden');
-        if (data.payment_status === 'paid') { showPaid(); return; }
         const p = data.payme || {};
-        if (!p.webLink) {
-          qr.classList.add('hidden');
-          appLink.classList.add('hidden');
-          expiry.textContent = '';
-          if (regen) regen.classList.toggle('hidden', !data.configured);
-          status.className = 'rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-300';
-          status.textContent = data.configured
-            ? '未建立付款 QR，請撳「重新產生 QR」。'
-            : 'PayMe 付款功能尚未開通，請稍後再試或改用其他付款方式。';
+        if (p.webLink !== undefined) state.webLink = p.webLink || '';
+        if (p.appLink !== undefined) state.appLink = p.appLink || '';
+        if (p.expiresAt !== undefined) state.expiresAt = p.expiresAt || '';
+
+        if (data.payment_status === 'paid') { showSuccess(); return; }
+        const code = String((data.remote && data.remote.statusCode) || '').trim().toUpperCase();
+        if (code === 'PR005') { showSuccess(); return; }
+
+        const timedOut = expiredByTime();
+        // 45 情境：查唔到付款狀態 → 過期後才顯示「未能確認」，過期前維持 PayCode
+        if (data.remoteQueryFailed) {
+          if (timedOut) showUnconfirmed(); else showPayCode();
           return;
         }
-        qr.classList.remove('hidden');
-        qr.src = '/api/orders/' + orderId + '/payme/qr.png?v=' + Date.now();
-        if (p.appLink) { appLink.classList.remove('hidden'); appLink.href = p.appLink; }
-        else appLink.classList.add('hidden');
-        if (p.expiresAt) {
-          const d = new Date(p.expiresAt);
-          expiry.textContent = '有效至 ' + d.toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' });
-        } else {
-          expiry.textContent = '';
-        }
-        if (regen) regen.classList.remove('hidden');
-        status.className = 'rounded-xl border border-gold/40 bg-wine/15 px-4 py-3 text-sm font-semibold text-gold-light';
-        status.textContent = '等待付款…（此頁會自動更新）';
+        if (code === 'PR007') { showExpired(); return; }
+        if (code === 'PR004') { showFailure(); return; }
+        if (!state.webLink) { showNotCreated(); return; }
+        if (timedOut) { showExpired(); return; }
+        showPayCode();
       }
 
       function refresh(){
-        fetch('/api/orders/' + orderId + '/payme', { credentials: 'same-origin' })
+        return fetch('/api/orders/' + orderId + '/payme', { credentials: 'same-origin' })
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => { if (d) render(d); })
           .catch(() => {});
       }
+
+      // 官方輪詢時序：create 回應後 60 秒才首次查詢，之後每 10 秒一次。
+      function schedulePolling(){
+        if (paid || stopped || startTimer || pollTimer) return;
+        startTimer = setTimeout(function(){
+          startTimer = null;
+          if (paid || stopped) return;
+          refresh();
+          pollTimer = setInterval(function(){ if (!paid && !stopped) refresh(); }, POLL_INTERVAL_MS);
+        }, POLL_START_DELAY_MS);
+      }
+
+      // 重新產生 QR 後：重設時序，再等 60 秒才輪詢
+      function restartPolling(){
+        stopTimers();
+        stopped = false;
+        schedulePolling();
+      }
+
+      if (appLink) appLink.addEventListener('click', function(){ showInitiated(); });
 
       if (regen) {
         regen.addEventListener('click', function(){
@@ -401,19 +511,30 @@
           })
             .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
             .then((res) => {
-              if (!res.ok) throw new Error((res.d && res.d.error) || '產生失敗');
-              refresh();
+              if (!res.ok) throw new Error((res.d && res.d.error) || '產生失敗，請稍後再試');
+              const d = res.d || {};
+              state.webLink = d.webLink || '';
+              state.appLink = d.appLink || '';
+              const dur = Number(d.effectiveDuration);
+              state.expiresAt = Number.isFinite(dur) && dur > 0
+                ? new Date(Date.now() + dur * 1000).toISOString() : '';
+              lastQrLink = null;
+              if (!state.webLink) { showNotCreated(); return; }
+              showPayCode();
+              restartPolling();
             })
             .catch((err) => {
-              status.className = 'rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-300';
-              status.textContent = err.message;
+              setStatus('err', err.message + '（或者改用其他付款方式）');
             })
             .finally(() => { regen.disabled = false; regen.textContent = old; });
         });
       }
 
-      refresh();
-      timer = setInterval(() => { if (!paid) refresh(); }, 5000);
+      const cb = new URLSearchParams(location.search).get('payme');
+      if (paid || cb === 'success') { showSuccess(); }
+      else if (cb === 'fail') { showFailure(); }
+      else if (!state.webLink) { showNotCreated(); }
+      else { render({ payme: state, remote: null, payment_status: 'pending' }); schedulePolling(); }
     })();
   </script>
 

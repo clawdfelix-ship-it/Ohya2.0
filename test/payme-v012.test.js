@@ -192,8 +192,9 @@ test('postRefund：POST /payments/transactions/{id}/refunds，帶齊官方必填
 
 // ─────────────────────────── 3. webhook 驗簽策略 ───────────────────────────
 
-function makeApp(pool) {
+function makeApp(pool, session) {
   const app = express();
+  if (session) app.use((req, res, next) => { req.session = session; next(); });
   app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } }));
   registerPayme(app, pool);
   return app;
@@ -342,4 +343,108 @@ test('webhook：PAYME_WEBHOOK_SKIP_SIGNATURE=1 → 跳過驗簽', async () => {
     await local.close();
     delete process.env.PAYME_WEBHOOK_SKIP_SIGNATURE;
   }
+});
+
+// ─────────────── 4. GET 輪詢狀態 + 前端 Test Pack 對齊 ───────────────
+
+// 同 mockFetch 一樣，但放行本機請求（測試 client 自己打 localhost 唔應該被攔）。
+function mockPaymeFetch(handler) {
+  const calls = [];
+  const orig = global.fetch;
+  global.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.startsWith('http://127.0.0.1')) return orig(url, opts);
+    const rec = {
+      url: u,
+      method: (opts.method || 'GET').toUpperCase(),
+      headers: opts.headers || {},
+      body: opts.body,
+    };
+    calls.push(rec);
+    if (/\/oauth2\/token$/.test(u)) {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ accessToken: 'tok', expiresOn: Date.now() + 3600_000 }); } };
+    }
+    const out = handler ? handler(rec) : {};
+    return {
+      ok: out.status === undefined ? true : out.status < 400,
+      status: out.status || 200,
+      async text() { return JSON.stringify(out.data === undefined ? {} : out.data); },
+    };
+  };
+  return { calls, restore: () => { global.fetch = orig; } };
+}
+
+const pendingOrder = {
+  id: 7,
+  payment_status: 'pending',
+  payme_payment_request_id: 'pr-7',
+  total_amount: 100,
+  payme_web_link: 'https://payme.example/pr-7',
+  payme_app_link: null,
+  payme_request_expires_at: null,
+};
+
+function orderPool(order) {
+  return {
+    async query(sql) {
+      if (/FROM orders/i.test(sql)) return { rows: [order] };
+      return { rows: [] };
+    },
+  };
+}
+
+test('GET /api/orders/:id/payme：PayMe 查狀態 500 → remoteQueryFailed（沙盒 45 情境）', async () => {
+  setEnv();
+  const m = mockPaymeFetch(() => ({ status: 500, data: { error: 'boom' } }));
+  const local = await listen(makeApp(orderPool(pendingOrder), { userId: 7 }));
+  try {
+    const res = await fetch(`${local.url}/api/orders/7/payme`);
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.remoteQueryFailed, true);
+    assert.equal(json.remote, null);
+    assert.equal(json.payme.webLink, 'https://payme.example/pr-7');
+  } finally {
+    await local.close();
+    m.restore();
+  }
+});
+
+test('GET /api/orders/:id/payme：PayMe 回 PR001 → 唔算查詢失敗，帶出 remote.statusCode', async () => {
+  setEnv();
+  const m = mockPaymeFetch(() => ({ data: { paymentRequestId: 'pr-7', statusCode: 'PR001' } }));
+  const local = await listen(makeApp(orderPool(pendingOrder), { userId: 7 }));
+  try {
+    const res = await fetch(`${local.url}/api/orders/7/payme`);
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.remoteQueryFailed, false);
+    assert.equal(json.remote.statusCode, 'PR001');
+  } finally {
+    await local.close();
+    m.restore();
+  }
+});
+
+test('前端 order-confirm.ejs 對齊 Test Pack：60 秒後才輪詢、每 10 秒一次、各狀態文案', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'order-confirm.ejs'), 'utf8');
+  // 輪詢時序（SandboxTC_1009 / LiveTC_1012）
+  assert.match(src, /POLL_START_DELAY_MS\s*=\s*60000/);
+  assert.match(src, /POLL_INTERVAL_MS\s*=\s*10000/);
+  // PayMe 官方指定文案
+  assert.ok(src.includes('Customer has initiated a payment'));
+  assert.ok(src.includes('Congratulations! The payment is successful'));
+  assert.ok(src.includes('Oops! Something went wrong. Payment is unsuccessful'));
+  // 44 / 45 / 過期情境
+  assert.ok(src.includes('未能確認付款狀態，請聯絡商店'));
+  assert.match(src, /PR007/);
+  assert.ok(src.includes('remoteQueryFailed'));
+  // 唔可以再即時 5 秒輪詢
+  assert.doesNotMatch(src, /setInterval\([^)]*,\s*5000\s*\)/);
+});
+
+test('routes/payme.js GET 帶 remoteQueryFailed，reconcile 回報 failed', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'payme.js'), 'utf8');
+  assert.match(src, /remoteQueryFailed/);
+  assert.match(src, /failed:\s*true/);
 });
