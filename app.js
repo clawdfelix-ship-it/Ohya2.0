@@ -343,36 +343,126 @@ app.use((req, res, next) => {
 });
 
 // ★ JS 握手閘（只喺 production 開）：storefront HTML（首頁／列表／產品詳情）要求一個
-// 「由瀏覽器 JS 種落嚟」嘅 cookie。冇 cookie → 回一張極輕量 challenge 頁，內聯 JS 種
-// cookie 之後 reload；呢一步放喺「任何查 DB 嘅 middleware 之前」，所以挑戰請求完全
-// 唔會查 DB、唔會喚醒 Neon。challenge 用 Cache-Control: no-store，唔會污染 edge cache，
-// 所以 edge cache 永遠只會儲存「真頁面」（首頁／詳情頁本身照舊 1 小時快取）。
+// 「由瀏覽器 JS 換返嚟」嘅簽名 cookie。冇有效 cookie → 回一張極輕量 challenge 頁，
+// 內聯 JS 先做一個廉價 proof-of-work（SHA-256），再向 /__jsh 換簽名 cookie 之後 reload。
+// 呢一步放喺「任何查 DB 嘅 middleware 之前」，所以挑戰請求完全唔會查 DB、唔會喚醒 Neon。
+// challenge 用 Cache-Control: no-store，唔會污染 edge cache，所以 edge cache 永遠只會
+// 儲存「真頁面」（首頁／詳情頁本身照舊快取）。
 //
-// 為何要咁做：實測有一批「匿名人肉 Chrome 爬蟲」——每次唔同 IP（住宅／雲端代理），
-// headers 抄到同真瀏覽器 byte 一樣（連 sec-ch-ua / sec-fetch-* / upgrade-insecure-requests
-// 都齊），UA 名單擋唔到；但佢哋**唔會執行 JS**（log 從來冇 /js/* 或 /api/session）。
-// 佢哋不停枚舉唔同 /product/<id>，每頁首見都 cache MISS → 查 DB → 令 Neon 5 分鐘都閒
-// 唔到（永遠去唔到 INACTIVE）。「有冇跑 JS」正正係佢哋唯一無法偽裝嘅門檻。
+// 為何要咁做：實測有一批「匿名人肉 Chrome 爬蟲」——每次唔同 IP（AWS 雲端代理輪換），
+// UA 同 headers 抄到同真 Chrome byte 一樣（連 sec-ch-ua / sec-fetch-* / upgrade-insecure-
+// requests 都齊），UA／headers 完全擋唔到。佢哋不停枚舉唔同 /product/<id>，每頁首見都
+// cache MISS → 查 DB → 令 Neon 5 分鐘都閒唔到（永遠去唔到 INACTIVE）。
+//
+// v1 嘅漏洞：cookie 值係寫死嘅公開固定值 `__jsh=1`，爬蟲淨係睇一次 challenge HTML 就
+// 知要點自己 set，根本唔使跑 JS 就繞過。v2 修正：cookie 值改為 **server HMAC 簽名**，
+// 而且唔喺 HTML 直接泄露，必須提交一個由 challenge 頁 JS 計出嚟嘅 PoW 解答先換到。
+// 純「手動 set cookie」或「照抄 cookie」嘅爬蟲攞唔到有效值 → 永遠卡喺 challenge（唔查 DB）。
 // 正規搜尋引擎／社交預覽 bot 唔跑 JS，用 UA 白名單放行（佢哋要 SEO／出預覽卡）。
 //
 // 只喺 production 開：本地 dev 唔會見到 challenge；HTTP 測試用 NODE_ENV=test 唔受影響。
 const JS_HANDSHAKE_COOKIE = '__jsh';
-const HAS_JS_HANDSHAKE_COOKIE_RE = /(?:^|;\s*)__jsh=1(?:;|$)/;
+const JSH_SECRET = process.env.JSH_SECRET || process.env.SESSION_SECRET || appSecret;
+const JSH_TTL_MS = 30 * 24 * 3600 * 1000; // 簽名 cookie 有效期（30 日）
+const JSH_NONCE_TTL_MS = 10 * 60 * 1000; // challenge nonce 有效期（10 分鐘）
+const JSH_POW_PREFIX = '0000'; // PoW 難度：SHA-256 hex 頭 4 位為 0（平均 65,536 次）
+
+function jshSign(kind, payload) {
+  return crypto.createHmac('sha256', JSH_SECRET).update(kind + '.' + payload).digest('hex').slice(0, 32);
+}
+// challenge 頁用嘅 nonce：`n1.<ts36>.<rand>.<sig>`（server 簽名，防爬蟲自製）
+function jshMakeNonce() {
+  const payload = Date.now().toString(36) + '.' + crypto.randomBytes(9).toString('hex');
+  return 'n1.' + payload + '.' + jshSign('n1', payload);
+}
+function jshVerifyNonce(nonce) {
+  const parts = String(nonce || '').split('.');
+  if (parts.length !== 4 || parts[0] !== 'n1') return false;
+  if (jshSign('n1', parts[1] + '.' + parts[2]) !== parts[3]) return false;
+  const t = parseInt(parts[1], 36);
+  return Number.isFinite(t) && Date.now() - t <= JSH_NONCE_TTL_MS;
+}
+// 發放嘅簽名 cookie 值：`v1.<ts36>.<sig>`
+function jshMakeCookieValue() {
+  const ts = Date.now().toString(36);
+  return 'v1.' + ts + '.' + jshSign('v1', ts);
+}
+function jshVerifyCookieValue(value) {
+  const parts = String(value || '').split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return false;
+  const expect = jshSign('v1', parts[1]);
+  if (parts[2].length !== expect.length) return false;
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(parts[2]), Buffer.from(expect))) return false;
+  } catch (err) {
+    return false;
+  }
+  const t = parseInt(parts[1], 36);
+  return Number.isFinite(t) && Date.now() - t <= JSH_TTL_MS;
+}
+function jshVerifyPow(nonce, solution) {
+  const s = String(solution || '');
+  if (!/^\d{1,12}$/.test(s)) return false;
+  const hex = crypto.createHash('sha256').update(nonce + ':' + s).digest('hex');
+  return hex.slice(0, JSH_POW_PREFIX.length) === JSH_POW_PREFIX;
+}
+function hasValidJshCookie(req) {
+  const m = /(?:^|;\s*)__jsh=([^;]+)/.exec(req.headers.cookie || '');
+  if (!m) return false;
+  let v = m[1];
+  try {
+    v = decodeURIComponent(v);
+  } catch (err) {
+    /* 用原值 */
+  }
+  return jshVerifyCookieValue(v);
+}
 // 正規 bot 白名單：唔跑 JS都要放行（搜尋引擎 SEO／社交平台連結預覽／站長工具）。
 const LEGIT_BOT_UA_RE = /(googlebot|google-inspectiontool|googleother|adsbot-google|mediapartners-google|bingbot|msnbot|duckduckbot|baiduspider|yandex|applebot|sogou|exabot|facebookexternalhit|facebot|twitterbot|linkedinbot|pinterest|slackbot|discordbot|telegrambot|whatsapp|skypeuripreview|embedly|quora link preview|vkshare|w3c_validator|chrome-lighthouse|lighthouse|gtmetrix|pingdom|uptimerobot|betteruptime|statuscake)/i;
-const JS_HANDSHAKE_CHALLENGE_HTML = '<!doctype html><html lang="zh-HK"><head><meta charset="utf-8">'
-  + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-  + '<meta name="robots" content="noindex,nofollow"><title>載入中…</title>'
-  + '<style>body{font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#111;color:#ddd;'
-  + 'display:flex;align-items:center;justify-content:center;height:100vh;margin:0}'
-  + '#jsh-msg{display:none;max-width:22rem;text-align:center;line-height:1.6}</style></head><body>'
-  + '<div id="jsh-msg">此網站需要 JavaScript 同 Cookie 先可以瀏覽。請開啟後再試。</div>'
-  + '<script>(function(){function ok(){return document.cookie.indexOf("__jsh=1")!==-1}'
-  + 'try{document.cookie="__jsh=1; path=/; max-age=31536000; SameSite=Lax"}catch(e){}'
-  + 'if(ok()){location.reload()}else{document.getElementById("jsh-msg").style.display="block"}})();</script>'
-  + '</body></html>';
+// challenge 頁：內聯 JS 做 PoW（SHA-256 頭 4 位為 0）→ 向 /__jsh 換簽名 cookie → reload。
+// nonce 由 server 簽名（防爬蟲自製），所以爬蟲必須真跑 JS 先換到有效 cookie。
+function buildJshChallengeHtml(nonce) {
+  return '<!doctype html><html lang="zh-HK"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<meta name="robots" content="noindex,nofollow"><title>載入中…</title>'
+    + '<style>body{font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#111;color:#ddd;'
+    + 'display:flex;align-items:center;justify-content:center;height:100vh;margin:0}'
+    + '#jsh-msg{display:none;max-width:22rem;text-align:center;line-height:1.6}</style></head><body>'
+    + '<div id="jsh-msg">此網站需要 JavaScript 同 Cookie 先可以瀏覽。請開啟後再試。</div>'
+    + '<meta name="jshn" content="' + nonce + '">'
+    + '<script>(function(){'
+    + 'function fail(){document.getElementById("jsh-msg").style.display="block"}'
+    + 'function toHex(b){return Array.prototype.map.call(new Uint8Array(b),function(x){return ("0"+x.toString(16)).slice(-2)}).join("")}'
+    + 'var m=document.querySelector(\'meta[name="jshn"]\'),n=m?m.getAttribute("content"):"";'
+    + 'if(!n||!window.crypto||!crypto.subtle||!window.TextEncoder){fail();return}'
+    + 'var enc=new TextEncoder(),CONC=64,cursor=0;'
+    + 'function round(){var jobs=[];for(var k=0;k<CONC;k++){(function(x){'
+    + 'jobs.push(crypto.subtle.digest("SHA-256",enc.encode(n+":"+x)).then(function(h){return [x,toHex(h)]}))})(cursor++)}'
+    + 'return Promise.all(jobs).then(function(res){for(var j=0;j<res.length;j++){if(res[j][1].slice(0,4)==="0000")return res[j][0]}'
+    + 'if(cursor>4000000)return -1;return round()})}'
+    + 'round().then(function(sol){if(sol<0){fail();return}'
+    + 'return fetch("/__jsh?n="+encodeURIComponent(n)+"&s="+sol,{credentials:"same-origin"})})'
+    + '.then(function(r){if(r&&r.ok){location.reload()}else{fail()}}).catch(fail)'
+    + '})();</script>'
+    + '</body></html>';
+}
 
 if (process.env.NODE_ENV === 'production') {
+  // 換票口：驗證 server 簽名 nonce + PoW 解答，通過先派簽名 cookie。放喺 challenge 之後、
+  // 任何查 DB middleware 之前；呢個 route 本身唔查 DB。
+  app.get('/__jsh', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const n = String(req.query.n || '');
+    const s = String(req.query.s || '');
+    if (!jshVerifyNonce(n) || !jshVerifyPow(n, s)) {
+      return res.status(400).type('text/plain').send('bad');
+    }
+    const secure = req.secure ? '; Secure' : '';
+    res.set('Set-Cookie', JS_HANDSHAKE_COOKIE + '=' + jshMakeCookieValue()
+      + '; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax' + secure);
+    res.status(204).end();
+  });
+
   app.use((req, res, next) => {
     const method = String(req.method || 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') return next();
@@ -380,14 +470,14 @@ if (process.env.NODE_ENV === 'production') {
     if (!(p === '/' || p === '/products' || p === '/products/' || p.startsWith('/product/'))) return next();
     const ua = req.get('user-agent') || '';
     if (LEGIT_BOT_UA_RE.test(ua)) return next(); // 正規 bot：照樣放行（SEO／預覽）
-    if (HAS_JS_HANDSHAKE_COOKIE_RE.test(req.headers.cookie || '')) return next(); // 已經過 JS 握手
+    if (hasValidJshCookie(req)) return next(); // 已經過 JS 握手（簽名有效）
     console.error('[jsh] challenge path=', p, 'ip=~'
       + String(req.get('x-forwarded-for') || '').split(',')[0].trim().split('.').slice(0, 2).join('.'));
     res.status(200)
       .set('Cache-Control', 'no-store')
       .set('X-JS-Handshake', 'required')
       .type('html')
-      .send(JS_HANDSHAKE_CHALLENGE_HTML);
+      .send(buildJshChallengeHtml(jshMakeNonce()));
   });
 }
 
