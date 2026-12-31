@@ -388,6 +388,58 @@ if (process.env.NODE_ENV === 'production') {
   });
 }
 
+// ★ 枚舉式 scraper 閘（只喺 production 開）：有啲 scraper 會跑 JS（所以過咗上面 JS 握手閘），
+// 用同一個 IP **順序**（product id 每次 ±1）逐頁爬 /product/<id>，實測每 ~28 秒一頁、24 小時不停。
+// 每頁都係 cache MISS → 入 origin 查 DB → 每 28 秒喚醒 Neon 一次 → 永遠去唔到 5 分鐘閒置、
+// 令 Neon 瞓唔着（呢個就係長開貴嘅主因）。真人唔會連續幾個 product id 都啱啱相差 1，
+// 所以用「同一 IP 連續 5 個同方向 ±1 嘅 id」做判準（in-process、best-effort；低流量下同一
+// serverless 實例會連續收到呢批請求，足以擋到）。放喺「任何查 DB middleware 之前」，
+// 命中即 410，完全唔查 DB、唔喚醒 Neon。正規 bot（Googlebot／Bingbot…）可能按 sitemap
+// 順序爬，所以一律放行唔檢。
+const ENUM_SEQ_LEN = 5; // 連續 5 個同方向 ±1 就當枚舉
+const ENUM_TRACK_MAX = 12; // 每個 IP 只記住最近 N 個 product id
+const enumTrack = new Map(); // ip -> number[]
+function isSequentialEnumeration(ip, id) {
+  if (!ip) return false;
+  let arr = enumTrack.get(ip);
+  if (!arr) {
+    arr = [];
+    enumTrack.set(ip, arr);
+  }
+  arr.push(id);
+  if (arr.length > ENUM_TRACK_MAX) arr.splice(0, arr.length - ENUM_TRACK_MAX);
+  if (enumTrack.size > 5000) enumTrack.clear(); // 防記憶體無限增長
+  if (arr.length < ENUM_SEQ_LEN) return false;
+  const run = arr.slice(-ENUM_SEQ_LEN);
+  let dir = 0;
+  for (let i = 1; i < run.length; i += 1) {
+    const d = run[i] - run[i - 1];
+    if (d !== 1 && d !== -1) return false; // 唔係 ±1（例如跳 id）→ 當真人
+    if (dir === 0) dir = d;
+    else if (d !== dir) return false; // 方向唔一致 → 當真人
+  }
+  return true;
+}
+if (process.env.NODE_ENV === 'production') {
+  app.use((req, res, next) => {
+    const method = String(req.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') return next();
+    const p = String(req.path || '');
+    if (!p.startsWith('/product/')) return next();
+    const ua = req.get('user-agent') || '';
+    if (LEGIT_BOT_UA_RE.test(ua)) return next(); // 正規 bot：放行（SEO／sitemap 可能順序）
+    const m = p.slice('/product/'.length).match(/^(\d+)/);
+    if (!m) return next();
+    const id = Number(m[1]);
+    const ip = String(req.get('x-forwarded-for') || '').split(',')[0].trim() || req.ip || '';
+    if (isSequentialEnumeration(ip, id)) {
+      console.error('[enum] block path=', p, 'ip=~' + ip.split('.').slice(0, 2).join('.'));
+      return res.status(410).type('text/plain').send('Gone');
+    }
+    next();
+  });
+}
+
 app.use(express.static(path.join(__dirname, 'public')));
 app.use((req, res, next) => {
   res.locals.t = createTranslator({ locale: 'zh-HK', dict: dictZhHK });
