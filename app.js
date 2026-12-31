@@ -132,6 +132,9 @@ function shouldSkipCsrf(req) {
   // 跳過 csurf 先唔會 `Set-Cookie: _csrf`，Vercel CDN 先肯邊緣快取
   // （配合 routes/products-full.js 嘅 s-maxage 頭），令爬蟲／匿名訪客唔使次次入 function 查 DB。
   if (p === '/api/products/featured' || p === '/api/categories/tree') return true;
+  // 公開商品列表 API：唯讀、唔因用戶而異。跳過 csurf 先唔會 Set-Cookie，
+  // 配合 routes/products-full.js 嘅 s-maxage 頭，令 CDN 可以邊緣快取、爬蟲零 DB。
+  if (p === '/api/products') return true;
   if (p.startsWith('/webhooks/')) return true;
   if (p.startsWith('/api/internal/')) return true; // 內部 jobs 用 x-sync-secret 認證，唔使 CSRF token
   if (p.startsWith('/api/agent/')) return true; // 獨立 DB-backed Bearer credential，絕不使用 Admin session
@@ -474,9 +477,10 @@ if (connectionString) {
       pool: pool,
       tableName: 'session',
       createTableIfMissing: true,
-      // 預設每 60 秒 prune 過期 session（會頻繁寫 DB、喚醒 Neon）。改為每 30 分鐘
+      // 預設每 60 秒 prune 過期 session（會頻繁寫 DB、喚醒 Neon）。改為每 24 小時
       // 一次，過期判斷不受影響（過期 session 本身唔會被讀取，只係延遲清理）。
-      pruneSessionInterval: 1800,
+      // 每次 prune 都係一次 DELETE → 會喚醒 Neon；serverless 實例多，拉長可減少喚醒。
+      pruneSessionInterval: 86400,
     }),
     secret: appSecret,
     resave: false,
@@ -826,9 +830,9 @@ app.locals.buildFacetClearUrl = require('./utils/productFilters').buildFacetClea
 app.locals.renderGuideContent = require('./utils/guideContent').renderGuideContent;
 
 const categoriesCache = { at: 0, value: null };
-// 分類變化好慢，TTL 由 30 秒拉長到 5 分鐘，再拉長到 30 分鐘：令爬蟲／cache-miss 重複
-// 掃描時同一 warm 實例內幾乎完全零 DB，唔會 keep 住喚醒 Neon。
-const categoriesCacheTtlMs = 30 * 60 * 1000;
+// 分類變化好慢，TTL 由 30 秒 → 5 分鐘 → 30 分鐘 → 24 小時：令爬蟲／cache-miss 重複
+// 掃描時同一 warm 實例內幾乎完全零 DB。分類每日最多改幾次，24 小時足以配合夜市同步。
+const categoriesCacheTtlMs = 24 * 60 * 60 * 1000;
 
 // 輕量 in-process 查詢快取：同一個 serverless 實例喺 TTL 內重用查詢結果。
 // 爬蟲凌晨大量掃首頁／商品列表／產品頁時，同一實例喺 TTL 內只需查一次 DB，
@@ -838,10 +842,10 @@ const categoriesCacheTtlMs = 30 * 60 * 1000;
 const dbQueryCache = new Map();
 const DB_QUERY_CACHE_MAX = 600;
 // 統一最低 TTL：實測爬蟲／edge cache-miss 令同一 serverless 實例每 60 秒就重查一次 DB，
-// Neon 見唔到連續 5 分鐘閒置，所以瞌唔到。全部 cachedQuery 最少 cache 15 分鐘——同一
-// warm 實例喺 15 分鐘內點被重複請求都完全零 DB，令 Neon 有機會連續閒置而進入 INACTIVE。
-// 商品只讀資料嘅新鮮度本身已由 edge cache（1 小時）承擔，15 分鐘唔會比現狀差。
-const DB_QUERY_CACHE_MIN_TTL_MS = 15 * 60 * 1000;
+// Neon 見唔到連續 5 分鐘閒置，所以瞌唔到。全部 cachedQuery 最少 cache 24 小時——同一
+// warm 實例喺 24 小時內點被重複請求都完全零 DB，令 Neon 有機會連續閒置而進入 INACTIVE。
+// 商品只讀資料嘅新鮮度本身已由 edge cache（24 小時）承擔，24 小時唔會比現狀差。
+const DB_QUERY_CACHE_MIN_TTL_MS = 24 * 60 * 60 * 1000;
 function cachedQuery(text, params, ttlMs) {
   const p = Array.isArray(params) ? params.slice() : (params || []);
   const effectiveTtlMs = Math.max(Number(ttlMs) || 0, DB_QUERY_CACHE_MIN_TTL_MS);
@@ -861,9 +865,9 @@ function cachedQuery(text, params, ttlMs) {
   return promise;
 }
 
-// 積分設定全局注入用嘅快取（好少改，TTL 30 分鐘，原本 5 分鐘），避免每個請求都查一次 DB。
+// 積分設定全局注入用嘅快取（好少改，TTL 由 5 分鐘 → 30 分鐘 → 24 小時），避免每個請求都查一次 DB。
 const pointsCfgCache = { at: 0, value: null };
-const pointsCfgCacheTtlMs = 30 * 60 * 1000;
+const pointsCfgCacheTtlMs = 24 * 60 * 60 * 1000;
 
 function getSampleCategoryData() {
   const sampleCategories = getSampleCategories();
@@ -1028,7 +1032,9 @@ app.use(async (req, res, next) => {
   // 一律由 session-hydrate.js 喺瀏覽器端補，所以拉長 TTL 唔會影響用戶個人資料。
   // 未快取（新產品／首次爬）嗰次仍然照樣查 DB，屬預期。
   if (isCacheableStorefrontGet(req)) {
-    res.set('Cache-Control', 'public, max-age=0, s-maxage=21600, stale-while-revalidate=86400');
+    // 由 6 小時再拉長到 24 小時：每個 URL 每日最多 revalidate 1 次（原本 4 次）→
+    // 邊緣過期返 origin 查 DB 嘅次數再跌 4 倍，Neon 5 分鐘窗內嘅 DB 觸碰更少。
+    res.set('Cache-Control', 'public, max-age=0, s-maxage=86400, stale-while-revalidate=604800');
   }
   res.locals.user = req.session && req.session.userId ? { id: req.session.userId, isAdmin: !!req.session.isAdmin, isB2b: !!req.session.isB2b } : null;
   res.locals.formatPrice = formatPrice;

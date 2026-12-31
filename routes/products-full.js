@@ -191,18 +191,29 @@ module.exports = function(app, pool) {
 
       const result = await pool.query(query, params);
 
-      // Get stock for each product (sum from SKUs)
-      const productsWithStock = await Promise.all(result.rows.map(async (product) => {
-        const skuResult = await pool.query(`
-          SELECT SUM(stock) as total_stock FROM product_skus WHERE product_id = $1 AND is_active = true
-        `, [product.id]);
-        const totalStock = skuResult.rows[0].total_stock || 0;
-        return {
-          ...product,
-          total_stock: parseInt(totalStock)
-        };
+      // 一次過查呢一頁所有商品嘅庫存總和（原本每件商品一次 query＝N+1，24 件＝25 次
+      // DB round-trip，被爬蟲放大會不斷喚醒 Neon）。改為單一 GROUP BY 查詢。
+      const ids = result.rows.map((p) => p.id);
+      const stockByProduct = new Map();
+      if (ids.length) {
+        const stockResult = await pool.query(
+          `SELECT product_id, SUM(stock)::int AS total_stock
+             FROM product_skus
+            WHERE is_active = true AND product_id = ANY($1)
+            GROUP BY product_id`,
+          [ids]
+        );
+        for (const row of stockResult.rows) {
+          stockByProduct.set(Number(row.product_id), Number(row.total_stock) || 0);
+        }
+      }
+      const productsWithStock = result.rows.map((product) => ({
+        ...product,
+        total_stock: stockByProduct.get(Number(product.id)) || 0,
       }));
 
+      // 公開商品列表：唯讀、唔因用戶而異 → 容許 Vercel CDN 邊緣快取（配合 app.js 嘅 csurf skip）。
+      res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=86400');
       res.json({
         products: productsWithStock,
         pagination: { page, page_size: pageSize, total, total_pages: totalPages }
@@ -226,10 +237,10 @@ module.exports = function(app, pool) {
         ORDER BY p.created_at DESC
         LIMIT $1
       `, [limit]);
-      // CDN 快取 5 分鐘（Vercel Edge s-maxage=300），過期後 stale-while-revalidate
-      // 最多 10 分鐘。公開資料、唔因用戶而異。更新方式：後台改動精選商品後，
-      // 最多 5 分鐘自動生效（可即時手動 purge Vercel CDN 加速）。
-      res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+      // CDN 快取 6 小時（Vercel Edge s-maxage=21600），過期後 stale-while-revalidate
+      // 最多 24 小時。公開資料、唔因用戶而異。更新方式：後台改動精選商品後，
+      // 最多 6 小時自動生效（可即時手動 purge Vercel CDN 加速）。
+      res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=86400');
       res.json({ products: result.rows });
     } catch (err) {
       console.error(err);
@@ -1442,10 +1453,10 @@ module.exports = function(app, pool) {
         }
       });
 
-      // CDN 快取 10 分鐘（Vercel Edge s-maxage=600），過期後 stale-while-revalidate
-      // 最多 20 分鐘。公開資料。更新方式：新增／改動分類後最多 10 分鐘生效
+      // CDN 快取 6 小時（Vercel Edge s-maxage=21600），過期後 stale-while-revalidate
+      // 最多 24 小時。公開資料。更新方式：新增／改動分類後最多 6 小時生效
       // （可即時手動 purge Vercel CDN 加速）。
-      res.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=1200');
+      res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=86400');
       res.json({ tree: roots, all: categories });
     } catch (err) {
       console.error(err);
